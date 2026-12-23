@@ -174,8 +174,9 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
   const rows = maskResolution;
   const data = buildRadialMask(imageData, threshold, columns, rows);
 
-  // Judged on the mask: the lamp uses only the disc inside the square image.
-  if (!data.some((row) => row.includes(true))) {
+  // Judged on the mask: the lamp uses only the disc inside the square image. Its first and last row
+  // are always solid (`isSolid` in stl-generator.ts), so nothing dark there can cut.
+  if (!data.slice(1, -1).some((row) => row.includes(true))) {
     throw new Error(
       'Image is all white/transparent. Please provide an image with dark silhouette content. Try raising the threshold.'
     );

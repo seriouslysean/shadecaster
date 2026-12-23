@@ -72,6 +72,13 @@ test.describe('Colour and alpha', () => {
     expect(dark(withClear.data)).toBe(dark(reference.data));
   });
 
+  test('an image dark only at its very center is rejected, because that row is always solid', () => {
+    // Four pixels of gray 100. One row out, the samples already reach the white around them (about 122).
+    const speck = (x: number, y: number): [number, number, number, number] =>
+      Math.hypot(x - CENTER, y - CENTER) < 1 ? [100, 100, 100, 255] : WHITE;
+    expect(() => run(speck, 110)).toThrow('all white');
+  });
+
   test('white next to transparency has nothing dark at threshold 255', () => {
     expect(() => run((x) => (x < SIZE / 2 ? WHITE : CLEAR), 255)).toThrow('all white');
   });
