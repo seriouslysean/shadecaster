@@ -11,37 +11,18 @@ export interface ProcessingParams {
   threshold: number;
 }
 
-const toBinary = (imageData: ImageData, threshold: number): boolean[][] => {
-  const { width, height, data } = imageData;
-  const binary: boolean[][] = Array.from({ length: height }, () => Array.from({ length: width }, () => false));
-
-  for (let y = 0; y < height; y++) {
-    const row = binary[y];
-    if (!row) {
-      continue;
-    }
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      const r = data[i] ?? 0;
-      const g = data[i + 1] ?? 0;
-      const b = data[i + 2] ?? 0;
-      const alpha = data[i + 3] ?? 255;
-      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-      row[x] = alpha >= 128 && gray < threshold;
-    }
-  }
-
-  return binary;
-};
-
+// How far a sample is past each limit. Averaged as distances, samples that agree can't end up on the
+// other side by rounding. `darkness` is weighted by alpha, so a transparent pixel adds no color to
+// its neighbors (docs/MATH-SPEC.md, `sampleBilinear`).
 interface Sample {
-  gray: number;
-  alpha: number;
+  darkness: number; // alpha * (threshold - luma): dark above 0
+  opacity: number; // alpha - 128: visible from 0
 }
 
 const samplePixel = (
   data: Uint8ClampedArray,
   width: number,
+  threshold: number,
   x: number,
   y: number
 ): Sample => {
@@ -51,10 +32,10 @@ const samplePixel = (
   const b = data[i + 2] ?? 0;
   const alpha = data[i + 3] ?? 255;
   const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-  return { gray, alpha };
+  return { darkness: alpha * (threshold - gray), opacity: alpha - 128 };
 };
 
-const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
+const sampleBilinear = (imageData: ImageData, threshold: number, x: number, y: number): Sample => {
   const { width, height, data } = imageData;
   const clampedX = clamp(x, 0, width - 1);
   const clampedY = clamp(y, 0, height - 1);
@@ -65,10 +46,10 @@ const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
   const dx = clampedX - x0;
   const dy = clampedY - y0;
 
-  const p00 = samplePixel(data, width, x0, y0);
-  const p10 = samplePixel(data, width, x1, y0);
-  const p01 = samplePixel(data, width, x0, y1);
-  const p11 = samplePixel(data, width, x1, y1);
+  const p00 = samplePixel(data, width, threshold, x0, y0);
+  const p10 = samplePixel(data, width, threshold, x1, y0);
+  const p01 = samplePixel(data, width, threshold, x0, y1);
+  const p11 = samplePixel(data, width, threshold, x1, y1);
 
   const w00 = (1 - dx) * (1 - dy);
   const w10 = dx * (1 - dy);
@@ -76,33 +57,46 @@ const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
   const w11 = dx * dy;
 
   return {
-    gray: p00.gray * w00 + p10.gray * w10 + p01.gray * w01 + p11.gray * w11,
-    alpha: p00.alpha * w00 + p10.alpha * w10 + p01.alpha * w01 + p11.alpha * w11,
+    darkness: p00.darkness * w00 + p10.darkness * w10 + p01.darkness * w01 + p11.darkness * w11,
+    opacity: p00.opacity * w00 + p10.opacity * w10 + p01.opacity * w01 + p11.opacity * w11,
   };
 };
 
-const sampleSupersampled = (imageData: ImageData, x: number, y: number): Sample => {
+const sampleSupersampled = (imageData: ImageData, threshold: number, x: number, y: number): Sample => {
   const spread = 0.35;
   const samples = [
-    sampleBilinear(imageData, x, y),
-    sampleBilinear(imageData, x - spread, y - spread),
-    sampleBilinear(imageData, x + spread, y - spread),
-    sampleBilinear(imageData, x - spread, y + spread),
-    sampleBilinear(imageData, x + spread, y + spread),
+    sampleBilinear(imageData, threshold, x, y),
+    sampleBilinear(imageData, threshold, x - spread, y - spread),
+    sampleBilinear(imageData, threshold, x + spread, y - spread),
+    sampleBilinear(imageData, threshold, x - spread, y + spread),
+    sampleBilinear(imageData, threshold, x + spread, y + spread),
   ];
   const total = samples.length;
   const sum = samples.reduce(
     (acc, sample) => {
-      acc.gray += sample.gray;
-      acc.alpha += sample.alpha;
+      acc.darkness += sample.darkness;
+      acc.opacity += sample.opacity;
       return acc;
     },
-    { gray: 0, alpha: 0 }
+    { darkness: 0, opacity: 0 }
   );
   return {
-    gray: sum.gray / total,
-    alpha: sum.alpha / total,
+    darkness: sum.darkness / total,
+    opacity: sum.opacity / total,
   };
+};
+
+const isDark = ({ darkness, opacity }: Sample): boolean => opacity >= 0 && darkness > 0;
+
+const hasPixel = (imageData: ImageData, threshold: number, dark: boolean): boolean => {
+  for (let y = 0; y < imageData.height; y++) {
+    for (let x = 0; x < imageData.width; x++) {
+      if (isDark(samplePixel(imageData.data, imageData.width, threshold, x, y)) === dark) {
+        return true;
+      }
+    }
+  }
+  return false;
 };
 
 const buildRadialMask = (
@@ -134,8 +128,7 @@ const buildRadialMask = (
       const angle = (col + 0.5) * angleStep;
       const x = centerX + Math.cos(angle) * radius;
       const y = centerY + Math.sin(angle) * radius;
-      const sample = sampleSupersampled(imageData, x, y);
-      rowData[col] = sample.alpha >= 128 && sample.gray < threshold;
+      rowData[col] = isDark(sampleSupersampled(imageData, threshold, x, y));
     }
   }
 
@@ -177,25 +170,26 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
     throw new Error('Image has no data.');
   }
 
-  const binary = toBinary(imageData, threshold);
-  const hasAnyDarkPixels = binary.some((row) => row.some((pixel) => pixel));
-  const hasAnyLightPixels = binary.some((row) => row.some((pixel) => !pixel));
-
-  if (!hasAnyDarkPixels) {
-    throw new Error(
-      'Image is all white/transparent. Please provide an image with dark silhouette content. Try lowering the threshold.'
-    );
-  }
-
-  if (!hasAnyLightPixels) {
-    throw new Error(
-      'Image is all black. Please provide an image with a clear silhouette. Try raising the threshold.'
-    );
-  }
-
   const columns = maskResolution;
   const rows = maskResolution;
   const data = buildRadialMask(imageData, threshold, columns, rows);
+
+  // Judged on the mask: the lamp uses only the disc inside the square image. Its first and last row
+  // are always solid (`isSolid` in stl-generator.ts), so nothing dark there can cut. Judged on the
+  // pixels too: a blend can be dark where no pixel is, between white and a nearly visible black.
+  const cuts = data.slice(1, -1).some((row) => row.includes(true));
+  if (!cuts || !hasPixel(imageData, threshold, true)) {
+    throw new Error(
+      'Image is all white/transparent. Please provide an image with dark silhouette content. Try raising the threshold.'
+    );
+  }
+
+  // Judged on the whole image: a disc that is all dark still makes a lamp, held by its pillars.
+  if (!hasPixel(imageData, threshold, false)) {
+    throw new Error(
+      'Image is all black. Please provide an image with a clear silhouette. Try lowering the threshold.'
+    );
+  }
 
   return {
     data,

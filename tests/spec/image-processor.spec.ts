@@ -42,11 +42,35 @@ test.describe('Polar sampling', () => {
     expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
     expect(mask.data[row]?.[colAt(0)]).toBe(true);
   });
+
+  // At equality the luma's own rounding decides; the sums must not decide again at each point.
+  for (const [gray, isDark] of [[64, true], [128, true], [192, false], [255, false]] as const) {
+    test(`a flat gray of ${gray} is ${isDark ? 'dark' : 'light'} everywhere at threshold ${gray}`, () => {
+      const mask = run((x) => {
+        const background = isDark ? 255 : 0;
+        const value = x < SIZE / 2 ? gray : background;
+        return [value, value, value, 255];
+      }, gray);
+      const insideTheGray = mask.data
+        .slice(0, rowAt(10))
+        .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
+      expect(insideTheGray.flat()).not.toContain(!isDark);
+    });
+  }
 });
 
+// Four pixels of gray 100. One row out, the samples already reach the white around them (about 122).
+const speck = (x: number, y: number): [number, number, number, number] =>
+  Math.hypot(x - CENTER, y - CENTER) < 1 ? [100, 100, 100, 255] : WHITE;
+
+// The black corner is outside the disc: without it the image is refused before any blending.
+const whiteBesideClear = (x: number, y: number): [number, number, number, number] => {
+  if (x === 0 && y === 0) return BLACK;
+  return x < SIZE / 2 ? WHITE : CLEAR;
+};
+
 test.describe('Colour and alpha', () => {
-  test('D8: transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
-    test.fail(true, 'D8: sampleBilinear (image-processor.ts:57-82) averages straight-alpha grey');
+  test('transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
     const threshold = 200;
     const reference = run((x, y) => (inBlock(x, y) ? BLACK : WHITE), threshold);
     // Same picture, but the right half is fully transparent instead of white. Transparent and
@@ -58,8 +82,22 @@ test.describe('Colour and alpha', () => {
     expect(dark(withClear.data)).toBe(dark(reference.data));
   });
 
+  test('an image dark only at its very center is rejected, because that row is always solid', () => {
+    expect(() => run(speck, 110)).toThrow('all white');
+  });
+
+  test('black under half opacity on white is rejected: no pixel is dark, though a blend can be', () => {
+    expect(() =>
+      run((x, y) => (x >= 180 && x < 210 && y >= 119 && y < 121 ? [0, 0, 0, 127] : WHITE))
+    ).toThrow('all white');
+  });
+
+  test('white next to transparency has nothing dark at threshold 255', () => {
+    expect(() => run(whiteBesideClear, 255)).toThrow('all white');
+  });
+
   test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
-    test.fail(true, 'D9: image-processor.ts:29,53 use BT.601 weights; green reads 149.7');
+    test.fail(true, 'D9: samplePixel uses BT.601 weights; green reads 149.7');
     const mask = run((x) => (x < SIZE / 2 ? GREEN : BLACK), 160);
     const row = rowAt(CENTER / 2);
     expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
@@ -69,12 +107,20 @@ test.describe('Colour and alpha', () => {
 
 test.describe('Input checks', () => {
   test('all-white image is rejected', () => {
-    expect(() => run(() => WHITE)).toThrow(/all white/);
+    expect(() => run(() => WHITE)).toThrow(/all white.*raising/);
   });
 
-  test('D10: dark content outside the sampled disc counts as no dark content', () => {
-    test.fail(true, 'D10: the emptiness check (image-processor.ts:180-194) scans the whole square');
+  test('dark content outside the sampled disc counts as no dark content', () => {
     // A dark 10 x 10 corner sits about 162 px from the centre, outside the 119.5 px disc.
     expect(() => run((x, y) => (x < 10 && y < 10 ? BLACK : WHITE))).toThrow(/all white/);
+  });
+
+  test('all-black image is rejected', () => {
+    expect(() => run(() => BLACK)).toThrow(/all black.*lowering/);
+  });
+
+  test('a black disc that fills the sampled disc still makes a lamp: the pillars hold it', () => {
+    const mask = run((x, y) => (Math.hypot(x - CENTER, y - CENTER) <= SIZE / 2 ? BLACK : WHITE));
+    expect(dark(mask.data)).toBe(SIZE * SIZE);
   });
 });

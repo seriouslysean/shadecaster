@@ -240,13 +240,13 @@ function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[
       const innerBottom2 = polarToCartesian(innerRadius, angle2, zBottom);
       const innerTop1 = polarToCartesian(innerRadius, angle1, zTop);
       const innerTop2 = polarToCartesian(innerRadius, angle2, zTop);
-      addQuad(triangles, innerBottom1, innerBottom2, innerTop2, innerTop1);
+      addQuad(triangles, innerTop1, innerTop2, innerBottom2, innerBottom1);
 
       if (!isSolid(row, prevCol)) {
-        addRadialFace(angle1, zBottom, zTop, true);
+        addRadialFace(angle1, zBottom, zTop, false);
       }
       if (!isSolid(row, nextCol)) {
-        addRadialFace(angle2, zBottom, zTop, false);
+        addRadialFace(angle2, zBottom, zTop, true);
       }
       if (row > 0 && !isSolid(row - 1, col)) {
         addHorizontalFace(zTop, angle1, angle2, false);
@@ -309,13 +309,13 @@ function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[
     const pocketTop2 = polarToCartesian(openingRadius, angle2, domeTop);
     const pocketBottom1 = polarToCartesian(openingRadius, angle1, pocketBottom);
     const pocketBottom2 = polarToCartesian(openingRadius, angle2, pocketBottom);
-    addQuad(triangles, pocketBottom1, pocketBottom2, pocketTop2, pocketTop1);
+    addQuad(triangles, pocketTop1, pocketTop2, pocketBottom2, pocketBottom1);
 
     const lipOuter1 = polarToCartesian(openingRadius, angle1, pocketBottom);
     const lipOuter2 = polarToCartesian(openingRadius, angle2, pocketBottom);
     const lipInner1 = polarToCartesian(innerHoleRadius, angle1, pocketBottom);
     const lipInner2 = polarToCartesian(innerHoleRadius, angle2, pocketBottom);
-    addQuad(triangles, lipOuter1, lipInner1, lipInner2, lipOuter2);
+    addQuad(triangles, lipOuter1, lipOuter2, lipInner2, lipInner1);
   }
 
   for (let i = 0; i < domeSegments; i++) {
@@ -325,7 +325,7 @@ function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[
     const outer2 = polarToCartesian(domeOuterTopRadius, angle2, domeTop);
     const inner1 = polarToCartesian(openingRadius, angle1, domeTop);
     const inner2 = polarToCartesian(openingRadius, angle2, domeTop);
-    addQuad(triangles, outer1, inner1, inner2, outer2);
+    addQuad(triangles, outer1, outer2, inner2, inner1);
   }
 
   return triangles;
