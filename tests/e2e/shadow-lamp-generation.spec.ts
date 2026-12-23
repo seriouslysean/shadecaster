@@ -24,12 +24,6 @@ const uploadBoxes = async (page: Page, size: number, boxes: Box[]): Promise<void
   });
 };
 
-// As a person does: type, then leave the field, which is when the browser reports the change.
-const enter = async (page: Page, field: string, value: string): Promise<void> => {
-  await page.locator(field).fill(value);
-  await page.locator(field).blur();
-};
-
 // Holds every upload back until the test lets it load, so the test decides which one finishes last.
 // The returned function waits until the page is done with what it let load.
 const holdUploads = async (page: Page): Promise<(upload: number) => Promise<void>> => {
@@ -144,56 +138,37 @@ test.describe('Shadow Lamp Generator', () => {
     }
   });
 
-  test('leaves a size alone while it is typed, and limits it once it is finished', async ({ page }) => {
+  test('leaves a size as it is typed, and limits it on Download', async ({ page }) => {
     await page.goto('./');
     const diameter = page.locator('#dome-diameter');
     await diameter.fill('1');
+    await diameter.blur();
     await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
     await expect(page.locator('#info-text')).toHaveText('Ready to download.');
     await expect(diameter).toHaveValue('1');
 
-    await diameter.blur();
+    await page.locator('#download-btn').click();
     await expect(diameter).toHaveValue('50');
   });
 
-  test('checks for openings again when a size is typed back to what it was', async ({ page }) => {
-    const letLoad = await holdUploads(page);
+  test('Download checks for openings itself, before it writes', async ({ page }) => {
     await page.goto('./');
-    const wall = page.locator('#wall-thickness');
-    await enter(page, '#angular-resolution', '30');
-    await enter(page, '#wall-thickness', '5');
-    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
-    await wall.fill('');
-    await letLoad(0);
-    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
-
-    // The browser reports no change: this is the number from before the field was emptied.
-    await wall.fill('5');
-    await wall.blur();
-    await expect(page.locator('#info-text')).toHaveText(/fill the whole wall/);
-    await expect(page.locator('#download-btn')).toBeHidden();
-  });
-
-  test('writes no lamp without openings when Download comes before the size field is left', async ({ page }) => {
-    await page.goto('./');
-    await enter(page, '#angular-resolution', '30');
-    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
-    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
+    await page.locator('#angular-resolution').fill('30');
     await page.locator('#wall-thickness').fill('5');
+    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
+    await expect(page.locator('#info-text')).toHaveText(/fill the whole wall/);
 
-    // Clicked by the page, because a mouse click leaves the field first.
+    // Clicked by the page, because the button is hidden.
     const files = await page.locator('#download-btn').evaluate((button) => {
-      const createObjectURL = URL.createObjectURL;
       let written = 0;
-      URL.createObjectURL = (file) => {
+      URL.createObjectURL = () => {
         written += 1;
-        return createObjectURL(file);
+        return '#';
       };
       (button as HTMLButtonElement).click();
       return written;
     });
     expect(files).toBe(0);
-    await expect(page.locator('#info-text')).toHaveText(/fill the whole wall/);
   });
 
   const noOpenings: { name: string; sizes: [string, string][]; boxes: Box[]; says: RegExp; change: [string, string] }[] = [
@@ -210,18 +185,19 @@ test.describe('Shadow Lamp Generator', () => {
       sizes: [['#angular-resolution', '30'], ['#wall-thickness', '5']],
       boxes: [['#000000', 30, 110, 20, 20]],
       says: /fill the whole wall.*thinner wall/,
+      // The number from before the edit, in a field that is not left: the browser sends no `change`.
       change: ['#wall-thickness', '1.6'],
     },
   ];
   for (const { name, sizes, boxes, says, change } of noOpenings) {
     test(`offers no lamp without openings when ${name}, until that is changed`, async ({ page }) => {
       await page.goto('./');
-      for (const [field, value] of sizes) await enter(page, field, value);
+      for (const [field, value] of sizes) await page.locator(field).fill(value);
       await uploadBoxes(page, 240, [['#ffffff', 0, 0, 240, 240], ...boxes]);
       await expect(page.locator('#info-text')).toHaveText(says);
       await expect(page.locator('#download-btn')).toBeHidden();
 
-      await enter(page, ...change);
+      await page.locator(change[0]).fill(change[1]);
       await expect(page.locator('#info-text')).toHaveText('Ready to download.');
       await expect(page.locator('#download-btn')).toBeVisible();
     });

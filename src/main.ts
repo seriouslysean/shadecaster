@@ -33,6 +33,15 @@ const stlFormatInput = getElement<HTMLSelectElement>('stl-format');
 const angularValue = getElement<HTMLSpanElement>('angular-value');
 const thresholdValue = getElement<HTMLSpanElement>('threshold-value');
 
+const sizeInputs = [
+  domeDiameterInput,
+  domeHeightInput,
+  teaLightDiameterInput,
+  teaLightDepthInput,
+  wallThicknessInput,
+  wallHeightInput,
+];
+
 const state = {
   image: null as HTMLImageElement | null,
   mask: null as CutoutMask | null,
@@ -84,7 +93,6 @@ const setDownloadVisible = (visible: boolean): void => {
   downloadBtn.classList.toggle('hidden', !visible);
 };
 
-// Only reads: the field may hold a number that is still being typed.
 const readNumberInput = (input: HTMLInputElement): number =>
   Number.isFinite(input.valueAsNumber)
     ? clamp(input.valueAsNumber, Number(input.min), Number(input.max))
@@ -141,7 +149,8 @@ const getStlFormat = (): StlFormat => (stlFormatInput.value === 'ascii' ? 'ascii
 
 // Decides for the button and for the file. False means: no lamp to write.
 const offerDownload = (message: string): boolean => {
-  if (!state.mask) {
+  // After a slider moves, the mask is about to be made again, and is checked then.
+  if (!state.mask || processingTimeout !== null) {
     return false;
   }
   const problem = explainNoOpenings(state.mask, getGeometryParams());
@@ -202,29 +211,10 @@ angularResolutionInput.addEventListener('input', handleRangeInput);
 thresholdInput.addEventListener('input', handleRangeInput);
 updateRangeLabels();
 
-// A new size can close the last opening, or make room for one.
-const checkSizes = (): void => {
-  if (processingTimeout === null) {
-    offerDownload('Ready to download.');
-  }
-};
-
-for (const input of [
-  domeDiameterInput,
-  domeHeightInput,
-  teaLightDiameterInput,
-  teaLightDepthInput,
-  wallThicknessInput,
-  wallHeightInput,
-]) {
-  // Comes when the number is finished, so it can be limited.
-  input.addEventListener('change', () => {
-    input.value = String(readNumberInput(input));
-    checkSizes();
-  });
-  // No `change` comes when the old number is typed back. This one only checks, because it also comes
-  // when the window loses focus in the middle of typing.
-  input.addEventListener('blur', checkSizes);
+// Every edit sends `input`, also one that ends on the old number. This only reads: the number may be
+// half typed.
+for (const input of sizeInputs) {
+  input.addEventListener('input', () => offerDownload('Ready to download.'));
 }
 
 imageUpload.addEventListener('change', async (event) => {
@@ -258,6 +248,10 @@ imageUpload.addEventListener('change', async (event) => {
 });
 
 downloadBtn.addEventListener('click', () => {
+  // The file gets the sizes the fields show.
+  for (const input of sizeInputs) {
+    input.value = String(readNumberInput(input));
+  }
   if (!offerDownload('Ready to download.') || !state.mask) {
     return;
   }
