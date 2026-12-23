@@ -224,7 +224,13 @@ downloadBtn.addEventListener('click', () => {
   if (!state.mask) {
     return;
   }
-  const blob = exportSTL(state.mask, params, getStlFormat());
-  const stlFilename = state.fileName ? toStlFilename(state.fileName) : 'shadow-lamp.stl';
-  downloadSTL(blob, stlFilename);
+  try {
+    const blob = exportSTL(state.mask, params, getStlFormat());
+    const stlFilename = state.fileName ? toStlFilename(state.fileName) : 'shadow-lamp.stl';
+    downloadSTL(blob, stlFilename);
+    setInfo('Ready to download.');
+  } catch (error) {
+    console.error('Error building the STL:', error);
+    setInfo(error instanceof Error ? error.message : 'Could not build the STL. Please try again.');
+  }
 });
