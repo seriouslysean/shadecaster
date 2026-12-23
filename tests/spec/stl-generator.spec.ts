@@ -58,8 +58,14 @@ test.describe('STL format (binary)', () => {
     expect(edgeReport(await facetsOf(makeMask(240, 240, () => false))).nonManifold).toBe(0);
   });
 
-  // Weak alone: today it passes with five surfaces inverted, because the outer shell dominates.
-  // With the D1-D5 consistency test passing, a positive volume means every normal points out.
+  test('D11: holes that touch only at a corner keep every edge shared by two facets', async () => {
+    test.fail(true, 'D11: the corner edge is used by four facets; which cell to fill is open');
+    const corner = makeMask(12, 12, (row, col) => (row === 4 && col === 1) || (row === 5 && col === 2));
+    const facets = await facetsOf(corner, { ...DEFAULT_PARAMS, pillarCount: 3 });
+    expect(edgeReport(facets).nonManifold).toBe(0);
+  });
+
+  // With the consistency test below, a positive volume means every normal points out.
   test('signed volume is positive', async () => {
     expect(signedVolume(await facetsOf())).toBeGreaterThan(0);
   });
@@ -71,8 +77,7 @@ test.describe('STL format (binary)', () => {
     expect(min).toBeGreaterThan(0);
   });
 
-  test('D1-D5: neighbouring facets are wound consistently (each edge traversed both ways)', async () => {
-    test.fail(true, 'D1-D5: inner wall, hole sides, pocket wall, lip and dome top are inverted');
+  test('neighbouring facets are wound consistently (each edge traversed both ways)', async () => {
     expect(edgeReport(await facetsOf(holeMask, holeParams)).sameDirection).toBe(0);
   });
 });
@@ -143,15 +148,13 @@ test.describe('Facet orientation: normals point out of the material', () => {
     for (const f of inner) expect(radialComponent(f)).toBeLessThan(0);
   });
 
-  test('D1: inner wall points toward the axis (into the cavity)', async () => {
-    test.fail(true, 'D1: stl-generator.ts:243 winds the inner wall like the outer wall');
+  test('inner wall points toward the axis (into the cavity)', async () => {
     const faces = cylinderFacets(await facetsOf(), S.innerRadius, S.baseThickness, S.wallTop);
     expect(faces.length).toBeGreaterThan(0);
     for (const f of faces) expect(radialComponent(f)).toBeLessThan(0);
   });
 
-  test('D2: hole side faces point into the hole', async () => {
-    test.fail(true, 'D2: stl-generator.ts:163-167 winds radial faces into the material');
+  test('hole side faces point into the hole', async () => {
     const facets = await facetsOf(holeMask, holeParams);
     const holeAngle = Math.PI / 4; // centre of column 1
     const sides = facets.filter((f) => {
@@ -167,22 +170,19 @@ test.describe('Facet orientation: normals point out of the material', () => {
     }
   });
 
-  test('D3: tea light pocket wall points toward the axis (into the pocket)', async () => {
-    test.fail(true, 'D3: stl-generator.ts:312 winds the pocket wall outward');
+  test('tea light pocket wall points toward the axis (into the pocket)', async () => {
     const faces = cylinderFacets(await facetsOf(), S.openingRadius, S.pocketBottom, S.domeTop);
     expect(faces.length).toBeGreaterThan(0);
     for (const f of faces) expect(radialComponent(f)).toBeLessThan(0);
   });
 
-  test('D4: pocket floor (lip) points up, into the pocket', async () => {
-    test.fail(true, 'D4: stl-generator.ts:318 winds the lip downward');
+  test('pocket floor (lip) points up, into the pocket', async () => {
     const faces = planeFacets(await facetsOf(), S.pocketBottom, S.innerHoleRadius, S.openingRadius);
     expect(faces.length).toBeGreaterThan(0);
     for (const f of faces) expect(f.normal[2]).toBeGreaterThan(0);
   });
 
-  test('D5: dome top annulus points up', async () => {
-    test.fail(true, 'D5: stl-generator.ts:328 winds the top annulus downward');
+  test('dome top annulus points up', async () => {
     const faces = planeFacets(await facetsOf(), S.domeTop, S.openingRadius, S.domeOuterTopRadius);
     expect(faces.length).toBeGreaterThan(0);
     for (const f of faces) expect(f.normal[2]).toBeGreaterThan(0);

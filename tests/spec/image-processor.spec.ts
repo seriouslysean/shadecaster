@@ -42,11 +42,19 @@ test.describe('Polar sampling', () => {
     expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
     expect(mask.data[row]?.[colAt(0)]).toBe(true);
   });
+
+  test('white is light at the highest threshold too', () => {
+    // Rounding in the weighted sums can leave white just below 255.
+    const mask = run((x, y) => (inBlock(x, y) ? BLACK : WHITE), 255);
+    const awayFromBlock = mask.data.map((row) =>
+      row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) > 30)
+    );
+    expect(dark(awayFromBlock)).toBe(0);
+  });
 });
 
 test.describe('Colour and alpha', () => {
-  test('D8: transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
-    test.fail(true, 'D8: sampleBilinear (image-processor.ts:57-82) averages straight-alpha grey');
+  test('transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
     const threshold = 200;
     const reference = run((x, y) => (inBlock(x, y) ? BLACK : WHITE), threshold);
     // Same picture, but the right half is fully transparent instead of white. Transparent and
@@ -59,7 +67,7 @@ test.describe('Colour and alpha', () => {
   });
 
   test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
-    test.fail(true, 'D9: image-processor.ts:29,53 use BT.601 weights; green reads 149.7');
+    test.fail(true, 'D9: samplePixel uses BT.601 weights; green reads 149.7');
     const mask = run((x) => (x < SIZE / 2 ? GREEN : BLACK), 160);
     const row = rowAt(CENTER / 2);
     expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
@@ -72,8 +80,7 @@ test.describe('Input checks', () => {
     expect(() => run(() => WHITE)).toThrow(/all white/);
   });
 
-  test('D10: dark content outside the sampled disc counts as no dark content', () => {
-    test.fail(true, 'D10: the emptiness check (image-processor.ts:180-194) scans the whole square');
+  test('dark content outside the sampled disc counts as no dark content', () => {
     // A dark 10 x 10 corner sits about 162 px from the centre, outside the 119.5 px disc.
     expect(() => run((x, y) => (x < 10 && y < 10 ? BLACK : WHITE))).toThrow(/all white/);
   });

@@ -11,31 +11,10 @@ export interface ProcessingParams {
   threshold: number;
 }
 
-const toBinary = (imageData: ImageData, threshold: number): boolean[][] => {
-  const { width, height, data } = imageData;
-  const binary: boolean[][] = Array.from({ length: height }, () => Array.from({ length: width }, () => false));
-
-  for (let y = 0; y < height; y++) {
-    const row = binary[y];
-    if (!row) {
-      continue;
-    }
-    for (let x = 0; x < width; x++) {
-      const i = (y * width + x) * 4;
-      const r = data[i] ?? 0;
-      const g = data[i + 1] ?? 0;
-      const b = data[i + 2] ?? 0;
-      const alpha = data[i + 3] ?? 255;
-      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-      row[x] = alpha >= 128 && gray < threshold;
-    }
-  }
-
-  return binary;
-};
-
+// Gray is multiplied by alpha until the last step, so a transparent pixel adds no color to its
+// neighbors (docs/MATH-SPEC.md, `sampleBilinear`).
 interface Sample {
-  gray: number;
+  premultipliedGray: number;
   alpha: number;
 }
 
@@ -51,7 +30,7 @@ const samplePixel = (
   const b = data[i + 2] ?? 0;
   const alpha = data[i + 3] ?? 255;
   const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-  return { gray, alpha };
+  return { premultipliedGray: gray * alpha, alpha };
 };
 
 const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
@@ -76,7 +55,11 @@ const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
   const w11 = dx * dy;
 
   return {
-    gray: p00.gray * w00 + p10.gray * w10 + p01.gray * w01 + p11.gray * w11,
+    premultipliedGray:
+      p00.premultipliedGray * w00 +
+      p10.premultipliedGray * w10 +
+      p01.premultipliedGray * w01 +
+      p11.premultipliedGray * w11,
     alpha: p00.alpha * w00 + p10.alpha * w10 + p01.alpha * w01 + p11.alpha * w11,
   };
 };
@@ -93,17 +76,22 @@ const sampleSupersampled = (imageData: ImageData, x: number, y: number): Sample 
   const total = samples.length;
   const sum = samples.reduce(
     (acc, sample) => {
-      acc.gray += sample.gray;
+      acc.premultipliedGray += sample.premultipliedGray;
       acc.alpha += sample.alpha;
       return acc;
     },
-    { gray: 0, alpha: 0 }
+    { premultipliedGray: 0, alpha: 0 }
   );
   return {
-    gray: sum.gray / total,
+    premultipliedGray: sum.premultipliedGray / total,
     alpha: sum.alpha / total,
   };
 };
+
+// gray < threshold, without the division. The margin absorbs rounding in the weighted sums, which
+// would otherwise put pure white below a threshold of 255.
+const isDarker = (sample: Sample, threshold: number): boolean =>
+  threshold * sample.alpha - sample.premultipliedGray > 1e-6;
 
 const buildRadialMask = (
   imageData: ImageData,
@@ -135,7 +123,7 @@ const buildRadialMask = (
       const x = centerX + Math.cos(angle) * radius;
       const y = centerY + Math.sin(angle) * radius;
       const sample = sampleSupersampled(imageData, x, y);
-      rowData[col] = sample.alpha >= 128 && sample.gray < threshold;
+      rowData[col] = sample.alpha >= 128 && isDarker(sample, threshold);
     }
   }
 
@@ -177,25 +165,24 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
     throw new Error('Image has no data.');
   }
 
-  const binary = toBinary(imageData, threshold);
-  const hasAnyDarkPixels = binary.some((row) => row.some((pixel) => pixel));
-  const hasAnyLightPixels = binary.some((row) => row.some((pixel) => !pixel));
+  const columns = maskResolution;
+  const rows = maskResolution;
+  const data = buildRadialMask(imageData, threshold, columns, rows);
+  // Judged on the mask: the lamp uses only the disc inside the square image.
+  const hasAnyDark = data.some((row) => row.includes(true));
+  const hasAnyLight = data.some((row) => row.includes(false));
 
-  if (!hasAnyDarkPixels) {
+  if (!hasAnyDark) {
     throw new Error(
       'Image is all white/transparent. Please provide an image with dark silhouette content. Try lowering the threshold.'
     );
   }
 
-  if (!hasAnyLightPixels) {
+  if (!hasAnyLight) {
     throw new Error(
       'Image is all black. Please provide an image with a clear silhouette. Try raising the threshold.'
     );
   }
-
-  const columns = maskResolution;
-  const rows = maskResolution;
-  const data = buildRadialMask(imageData, threshold, columns, rows);
 
   return {
     data,
