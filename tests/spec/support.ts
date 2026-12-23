@@ -10,7 +10,7 @@ export interface Facet {
   vertices: [Vec, Vec, Vec];
 }
 
-// The app's own defaults (src/main.ts getGeometryParams fallbacks).
+// The app's own defaults (the fields' values in src/pages/index.astro).
 export const DEFAULT_PARAMS: GeometryParams = {
   domeDiameter: 60,
   domeHeight: 20,

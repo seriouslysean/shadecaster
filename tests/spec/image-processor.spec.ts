@@ -12,6 +12,7 @@ const BLACK: [number, number, number, number] = [0, 0, 0, 255];
 const CLEAR: [number, number, number, number] = [0, 0, 0, 0];
 const GREEN: [number, number, number, number] = [0, 255, 0, 255];
 const RED: [number, number, number, number] = [255, 0, 0, 255];
+const BLUE: [number, number, number, number] = [0, 0, 255, 255];
 
 const run = (pixel: (x: number, y: number) => [number, number, number, number], threshold = 128) =>
   withCanvasPixels(SIZE, pixel, () => processImage(NO_IMAGE, { angularResolution: 18, threshold }));
@@ -66,6 +67,15 @@ const whiteBesideClear = (x: number, y: number): [number, number, number, number
   return x < SIZE / 2 ? WHITE : CLEAR;
 };
 
+// Black and white fill the other half, so that the picture passes the input checks at any threshold.
+const isDarkAt = (threshold: number, color: [number, number, number, number]) => {
+  const mask = run((x, y) => {
+    if (x < SIZE / 2) return color;
+    return y < SIZE / 2 ? BLACK : WHITE;
+  }, threshold);
+  return mask.data[rowAt(CENTER / 2)]?.[colAt(Math.PI)];
+};
+
 test.describe('Colour and alpha', () => {
   test('transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
     const threshold = 200;
@@ -93,15 +103,15 @@ test.describe('Colour and alpha', () => {
     expect(() => run(whiteBesideClear, 255)).toThrow('outside the circle');
   });
 
-  for (const { name, color, luma, threshold } of [
-    { name: 'green', color: GREEN, luma: 182.4, threshold: 160 },
-    { name: 'red', color: RED, luma: 54.2, threshold: 54 },
+  // Light at the whole number under its luma, dark at the next: no weight can be off by more than 1/255.
+  for (const { name, color, luma } of [
+    { name: 'green', color: GREEN, luma: 182.4 },
+    { name: 'red', color: RED, luma: 54.2 },
+    { name: 'blue', color: BLUE, luma: 18.4 },
   ]) {
-    test(`D9: luma uses the BT.709 weights of sRGB: pure ${name} (${luma}) is light at ${threshold}`, () => {
-      const mask = run((x) => (x < SIZE / 2 ? color : BLACK), threshold);
-      const row = rowAt(CENTER / 2);
-      expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
-      expect(mask.data[row]?.[colAt(0)]).toBe(true);
+    test(`D9: luma uses the BT.709 weights of sRGB: pure ${name} reads ${luma}`, () => {
+      expect(isDarkAt(Math.floor(luma), color)).toBe(false);
+      expect(isDarkAt(Math.ceil(luma), color)).toBe(true);
     });
   }
 });
@@ -121,7 +131,7 @@ test.describe('Input checks', () => {
   });
 
   test('all-black image is rejected', () => {
-    expect(() => run(() => BLACK)).toThrow(/all black.*lowering/);
+    expect(() => run(() => BLACK)).toThrow(/Every pixel is darker than the threshold.*lowering/);
   });
 
   test('a black disc that fills the sampled disc still makes a lamp: the pillars hold it', () => {

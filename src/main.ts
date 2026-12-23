@@ -9,9 +9,6 @@ import {
 } from './lib/stl-generator';
 import { clamp } from './lib/utils';
 
-const TEA_LIGHT_DIAMETER = 38;
-const TEA_LIGHT_HEIGHT = 16;
-
 const getElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
   if (!element) {
@@ -40,7 +37,7 @@ const state = {
   image: null as HTMLImageElement | null,
   mask: null as CutoutMask | null,
   cropSize: 0,
-  fileName: null as string | null,
+  file: null as File | null,
 };
 let processingTimeout: number | null = null;
 
@@ -87,19 +84,11 @@ const setDownloadVisible = (visible: boolean): void => {
   downloadBtn.classList.toggle('hidden', !visible);
 };
 
-const clampOrFallback = (value: number, min: number, max: number, fallback: number): number =>
-  Number.isFinite(value) ? clamp(value, min, max) : fallback;
-
-const readNumberInput = (
-  input: HTMLInputElement,
-  min: number,
-  max: number,
-  fallback: number
-): number => {
-  const value = clampOrFallback(input.valueAsNumber, min, max, fallback);
-  input.value = String(value);
-  return value;
-};
+// Only reads: the field may hold a number that is still being typed.
+const readNumberInput = (input: HTMLInputElement): number =>
+  Number.isFinite(input.valueAsNumber)
+    ? clamp(input.valueAsNumber, Number(input.min), Number(input.max))
+    : Number(input.defaultValue);
 
 const updateRangeLabels = (): void => {
   angularValue.textContent = `${angularResolutionInput.value} angles`;
@@ -110,7 +99,7 @@ const resetImageState = (): void => {
   state.image = null;
   state.mask = null;
   state.cropSize = 0;
-  state.fileName = null;
+  state.file = null;
   setDownloadVisible(false);
   if (processingTimeout !== null) {
     window.clearTimeout(processingTimeout);
@@ -132,20 +121,20 @@ const toStlFilename = (filename: string): string => {
 };
 
 const getProcessingParams = (): ProcessingParams => {
-  const angularResolution = readNumberInput(angularResolutionInput, 12, 180, 18);
-  const threshold = readNumberInput(thresholdInput, 0, 255, 128);
+  const angularResolution = readNumberInput(angularResolutionInput);
+  const threshold = readNumberInput(thresholdInput);
   updateRangeLabels();
   return { angularResolution, threshold };
 };
 
 const getGeometryParams = (): GeometryParams => ({
-  domeDiameter: readNumberInput(domeDiameterInput, 50, 200, 60),
-  domeHeight: readNumberInput(domeHeightInput, 20, 150, 20),
-  ledMountDiameter: readNumberInput(teaLightDiameterInput, 30, 45, TEA_LIGHT_DIAMETER),
-  ledMountHeight: readNumberInput(teaLightDepthInput, 10, 25, TEA_LIGHT_HEIGHT),
-  wallThickness: readNumberInput(wallThicknessInput, 0.5, 5, 1.6),
-  wallHeight: readNumberInput(wallHeightInput, 10, 120, 25),
-  pillarCount: readNumberInput(angularResolutionInput, 12, 180, 18),
+  domeDiameter: readNumberInput(domeDiameterInput),
+  domeHeight: readNumberInput(domeHeightInput),
+  ledMountDiameter: readNumberInput(teaLightDiameterInput),
+  ledMountHeight: readNumberInput(teaLightDepthInput),
+  wallThickness: readNumberInput(wallThicknessInput),
+  wallHeight: readNumberInput(wallHeightInput),
+  pillarCount: readNumberInput(angularResolutionInput),
 });
 
 const getStlFormat = (): StlFormat => (stlFormatInput.value === 'ascii' ? 'ascii' : 'binary');
@@ -211,9 +200,17 @@ angularResolutionInput.addEventListener('input', handleRangeInput);
 thresholdInput.addEventListener('input', handleRangeInput);
 updateRangeLabels();
 
-// These two set how wide the bars are, so they can close the last opening, or make room for one again.
-for (const input of [domeDiameterInput, wallThicknessInput]) {
+// `change` comes when the number is finished. A new size can close the last opening, or make room for one.
+for (const input of [
+  domeDiameterInput,
+  domeHeightInput,
+  teaLightDiameterInput,
+  teaLightDepthInput,
+  wallThicknessInput,
+  wallHeightInput,
+]) {
   input.addEventListener('change', () => {
+    input.value = String(readNumberInput(input));
     if (processingTimeout === null) {
       offerDownload('Ready to download.');
     }
@@ -228,15 +225,23 @@ imageUpload.addEventListener('change', async (event) => {
 
   resetImageState();
   setInfo('Loading image...');
-  state.fileName = file.name;
+  state.file = file;
 
   try {
     const image = await loadImageFromFile(file);
     const squareCanvas = cropImageToSquare(image);
+    const squareImage = await loadImageFromCanvas(squareCanvas);
+    // A newer upload took over while this one was loading.
+    if (state.file !== file) {
+      return;
+    }
     state.cropSize = squareCanvas.width;
-    state.image = await loadImageFromCanvas(squareCanvas);
+    state.image = squareImage;
     processImageImmediately('Processing image...', 'Ready to download.');
   } catch (error) {
+    if (state.file !== file) {
+      return;
+    }
     console.error('Error preparing image:', error);
     setInfo('Could not read or crop the image. Please try another file.');
   }
@@ -249,7 +254,7 @@ downloadBtn.addEventListener('click', () => {
   }
   try {
     const blob = exportSTL(state.mask, params, getStlFormat());
-    const stlFilename = state.fileName ? toStlFilename(state.fileName) : 'shadow-lamp.stl';
+    const stlFilename = state.file ? toStlFilename(state.file.name) : 'shadow-lamp.stl';
     downloadSTL(blob, stlFilename);
     setInfo('Ready to download.');
   } catch (error) {

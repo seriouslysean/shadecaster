@@ -3,7 +3,7 @@
 The correct behavior of each math routine in `src/lib/`, the sources it comes from, and where
 the code deviates. Audited at commit `a322d8a`.
 
-Tests: `tests/spec/`. `Dn` in a test's name is the deviation of that audit it guards against. A new
+Tests: `tests/spec/`. `Dn` in a test's name is the deviation it guards against. A new
 deviation gets the next id, a row under "Deviations" and a test marked `test.fail()` that asserts the
 spec: it fails until the math is fixed, and the fix drops the marker.
 
@@ -51,7 +51,7 @@ spec: it fails until the math is fixed, and the fix drops the marker.
 
 ## Deviations
 
-None open. D1 to D11 of the audit are fixed.
+None open. D1 to D11 are fixed.
 
 ## Open decisions (not deviations)
 

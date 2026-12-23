@@ -194,7 +194,7 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
   // Judged on the whole image: a disc that is all dark still makes a lamp, held by its pillars.
   if (!hasPixel(imageData, threshold, false)) {
     throw new Error(
-      'Image is all black. Please provide an image with a clear silhouette. Try lowering the threshold.'
+      'Every pixel is darker than the threshold, so there is no silhouette. Try lowering the threshold, or use an image with a light background.'
     );
   }
 

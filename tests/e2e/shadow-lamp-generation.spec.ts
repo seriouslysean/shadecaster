@@ -30,6 +30,41 @@ const enter = async (page: Page, field: string, value: string): Promise<void> =>
   await page.locator(field).blur();
 };
 
+// Holds every upload back until the test lets it load, so the test decides which one finishes last.
+// The returned function waits until the page is done with what it let load.
+const holdUploads = async (page: Page): Promise<(upload: number) => Promise<void>> => {
+  await page.addInitScript(() => {
+    const RealImage = window.Image;
+    const setSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src')?.set;
+    const held: (() => void)[] = [];
+    let loading = 0;
+    const load = (image: HTMLImageElement, url: string): void => {
+      loading += 1;
+      for (const type of ['load', 'error']) image.addEventListener(type, () => (loading -= 1));
+      setSrc?.call(image, url);
+    };
+    const HeldImage = function (): HTMLImageElement {
+      const image = new RealImage();
+      Object.defineProperty(image, 'src', {
+        set: (url: string) => {
+          if (url.startsWith('blob:')) held.push(() => load(image, url));
+          else load(image, url);
+        },
+      });
+      return image;
+    };
+    Object.assign(window, {
+      Image: HeldImage,
+      letLoad: (upload: number) => held[upload]?.(),
+      isIdle: () => loading === 0,
+    });
+  });
+  return async (upload) => {
+    await page.evaluate(`letLoad(${upload})`);
+    await page.waitForFunction('isIdle()');
+  };
+};
+
 test.describe('Shadow Lamp Generator', () => {
   test('should load the page and display core UI elements', async ({ page }) => {
     await page.goto('./');
@@ -88,6 +123,37 @@ test.describe('Shadow Lamp Generator', () => {
     await page.locator('#download-btn').click();
     expect((await download).suggestedFilename()).toBe('square.stl');
     await expect(info).toHaveText('Ready to download.');
+  });
+
+  test('only the latest upload counts, however late an earlier one finishes', async ({ page }) => {
+    const letLoad = await holdUploads(page);
+    await page.goto('./');
+    await page.locator('#image-upload').setInputFiles({
+      name: 'broken.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from('not a picture'),
+    });
+    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
+    await uploadBoxes(page, 240, [['#ffffff', 0, 0, 240, 240]]);
+
+    // The latest first, then the lamp, then the broken one.
+    for (const upload of [2, 1, 0]) {
+      await letLoad(upload);
+      await expect(page.locator('#info-text')).toHaveText(/^No visible pixel is darker/);
+      await expect(page.locator('#download-btn')).toBeHidden();
+    }
+  });
+
+  test('leaves a size alone while it is typed, and limits it once it is finished', async ({ page }) => {
+    await page.goto('./');
+    const diameter = page.locator('#dome-diameter');
+    await diameter.fill('1');
+    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
+    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
+    await expect(diameter).toHaveValue('1');
+
+    await diameter.blur();
+    await expect(diameter).toHaveValue('50');
   });
 
   const noOpenings: { name: string; sizes: [string, string][]; boxes: Box[]; says: RegExp; change: [string, string] }[] = [
