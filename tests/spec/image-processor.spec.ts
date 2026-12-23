@@ -72,6 +72,10 @@ test.describe('Colour and alpha', () => {
     expect(dark(withClear.data)).toBe(dark(reference.data));
   });
 
+  test('white next to transparency has nothing dark at threshold 255', () => {
+    expect(() => run((x) => (x < SIZE / 2 ? WHITE : CLEAR), 255)).toThrow('all white');
+  });
+
   test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
     test.fail(true, 'D9: samplePixel uses BT.601 weights; green reads 149.7');
     const mask = run((x) => (x < SIZE / 2 ? GREEN : BLACK), 160);

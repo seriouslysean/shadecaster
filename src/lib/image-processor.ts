@@ -11,16 +11,18 @@ export interface ProcessingParams {
   threshold: number;
 }
 
-// Gray is multiplied by alpha until the last step, so a transparent pixel adds no color to its
-// neighbors (docs/MATH-SPEC.md, `sampleBilinear`).
+// How far a sample is past each limit. Averaged as distances, samples that agree can't end up on the
+// other side by rounding. `darkness` is weighted by alpha, so a transparent pixel adds no color to
+// its neighbors (docs/MATH-SPEC.md, `sampleBilinear`).
 interface Sample {
-  premultipliedGray: number;
-  alpha: number;
+  darkness: number; // alpha * (threshold - luma): dark above 0
+  opacity: number; // alpha - 128: visible from 0
 }
 
 const samplePixel = (
   data: Uint8ClampedArray,
   width: number,
+  threshold: number,
   x: number,
   y: number
 ): Sample => {
@@ -30,17 +32,10 @@ const samplePixel = (
   const b = data[i + 2] ?? 0;
   const alpha = data[i + 3] ?? 255;
   const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-  return { premultipliedGray: gray * alpha, alpha };
+  return { darkness: alpha * (threshold - gray), opacity: alpha - 128 };
 };
 
-// Written as steps from one sample to the next, so equal samples give exactly their value: summed
-// weights are off by a rounding error, which scatters light and dark over a gray at the threshold.
-const mix = (a: Sample, b: Sample, t: number): Sample => ({
-  premultipliedGray: a.premultipliedGray + (b.premultipliedGray - a.premultipliedGray) * t,
-  alpha: a.alpha + (b.alpha - a.alpha) * t,
-});
-
-const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
+const sampleBilinear = (imageData: ImageData, threshold: number, x: number, y: number): Sample => {
   const { width, height, data } = imageData;
   const clampedX = clamp(x, 0, width - 1);
   const clampedY = clamp(y, 0, height - 1);
@@ -51,35 +46,52 @@ const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
   const dx = clampedX - x0;
   const dy = clampedY - y0;
 
-  const p00 = samplePixel(data, width, x0, y0);
-  const p10 = samplePixel(data, width, x1, y0);
-  const p01 = samplePixel(data, width, x0, y1);
-  const p11 = samplePixel(data, width, x1, y1);
+  const p00 = samplePixel(data, width, threshold, x0, y0);
+  const p10 = samplePixel(data, width, threshold, x1, y0);
+  const p01 = samplePixel(data, width, threshold, x0, y1);
+  const p11 = samplePixel(data, width, threshold, x1, y1);
 
-  return mix(mix(p00, p10, dx), mix(p01, p11, dx), dy);
+  const w00 = (1 - dx) * (1 - dy);
+  const w10 = dx * (1 - dy);
+  const w01 = (1 - dx) * dy;
+  const w11 = dx * dy;
+
+  return {
+    darkness: p00.darkness * w00 + p10.darkness * w10 + p01.darkness * w01 + p11.darkness * w11,
+    opacity: p00.opacity * w00 + p10.opacity * w10 + p01.opacity * w01 + p11.opacity * w11,
+  };
 };
 
-const sampleSupersampled = (imageData: ImageData, x: number, y: number): Sample => {
+const sampleSupersampled = (imageData: ImageData, threshold: number, x: number, y: number): Sample => {
   const spread = 0.35;
   const samples = [
-    sampleBilinear(imageData, x, y),
-    sampleBilinear(imageData, x - spread, y - spread),
-    sampleBilinear(imageData, x + spread, y - spread),
-    sampleBilinear(imageData, x - spread, y + spread),
-    sampleBilinear(imageData, x + spread, y + spread),
+    sampleBilinear(imageData, threshold, x, y),
+    sampleBilinear(imageData, threshold, x - spread, y - spread),
+    sampleBilinear(imageData, threshold, x + spread, y - spread),
+    sampleBilinear(imageData, threshold, x - spread, y + spread),
+    sampleBilinear(imageData, threshold, x + spread, y + spread),
   ];
-  // The running mean, exact for equal samples like `mix`.
-  return samples.reduce((mean, sample, i) => mix(mean, sample, 1 / (i + 1)));
+  const total = samples.length;
+  const sum = samples.reduce(
+    (acc, sample) => {
+      acc.darkness += sample.darkness;
+      acc.opacity += sample.opacity;
+      return acc;
+    },
+    { darkness: 0, opacity: 0 }
+  );
+  return {
+    darkness: sum.darkness / total,
+    opacity: sum.opacity / total,
+  };
 };
 
-// alpha >= 128 and gray < threshold, without the division.
-const isDark = ({ alpha, premultipliedGray }: Sample, threshold: number): boolean =>
-  alpha >= 128 && premultipliedGray < threshold * alpha;
+const isDark = ({ darkness, opacity }: Sample): boolean => opacity >= 0 && darkness > 0;
 
 const hasLightPixel = (imageData: ImageData, threshold: number): boolean => {
   for (let y = 0; y < imageData.height; y++) {
     for (let x = 0; x < imageData.width; x++) {
-      if (!isDark(samplePixel(imageData.data, imageData.width, x, y), threshold)) {
+      if (!isDark(samplePixel(imageData.data, imageData.width, threshold, x, y))) {
         return true;
       }
     }
@@ -116,7 +128,7 @@ const buildRadialMask = (
       const angle = (col + 0.5) * angleStep;
       const x = centerX + Math.cos(angle) * radius;
       const y = centerY + Math.sin(angle) * radius;
-      rowData[col] = isDark(sampleSupersampled(imageData, x, y), threshold);
+      rowData[col] = isDark(sampleSupersampled(imageData, threshold, x, y));
     }
   }
 
