@@ -116,6 +116,55 @@ const separateTouchingHoles = (holes: boolean[][], columns: number): void => {
   }
 };
 
+const findPillarColumns = (columns: number, params: GeometryParams): boolean[] => {
+  const epsilon = 1e-6;
+  const innerRadius = params.domeDiameter / 2 - params.wallThickness;
+  const angleStep = (2 * Math.PI) / columns;
+  const pillarCount = Math.max(3, Math.round(params.pillarCount));
+  const pillarStep = (2 * Math.PI) / pillarCount;
+  const minPillarWidth = params.wallThickness / Math.max(innerRadius, epsilon);
+  const targetPillarWidth = pillarStep * 0.25;
+  const pillarWidth = Math.min(pillarStep, Math.max(targetPillarWidth, minPillarWidth));
+  const pillarHalf = pillarWidth / 2;
+
+  const pillarColumns = Array.from({ length: columns }, () => false);
+  for (let col = 0; col < columns; col++) {
+    const angle = (col + 0.5) * angleStep;
+    const normalized = (angle + 2 * Math.PI) % (2 * Math.PI);
+    const pillarIndex = Math.round(normalized / pillarStep) % pillarCount;
+    const center = pillarIndex * pillarStep;
+    const delta = Math.abs(normalized - center);
+    const wrapped = Math.min(delta, 2 * Math.PI - delta);
+    pillarColumns[col] = wrapped <= pillarHalf + epsilon;
+  }
+  return pillarColumns;
+};
+
+// The cells that are really cut: dark in the mask, off the pillars and the two solid rows.
+const findHoles = (cutout: CutoutMask, params: GeometryParams): boolean[][] => {
+  const { data, columns, rows } = cutout;
+  const pillarColumns = findPillarColumns(columns, params);
+  const holes = Array.from({ length: rows }, (_row, row) =>
+    pillarColumns.map(
+      (isPillar, col) => row > 0 && row < rows - 1 && !isPillar && (data[row]?.[col] ?? false)
+    )
+  );
+  separateTouchingHoles(holes, columns);
+  return holes;
+};
+
+// Why the lamp would have no opening at all, or null when it has one. `exportSTL` doesn't ask: a solid
+// wall is a valid mesh.
+export const explainNoOpenings = (cutout: CutoutMask, params: GeometryParams): string | null => {
+  if (findPillarColumns(cutout.columns, params).every(Boolean)) {
+    return 'The bars that hold the lamp fill the whole wall, so there is nothing to cut. Use fewer angles, a thinner wall or a wider dome.';
+  }
+  if (!findHoles(cutout, params).some((row) => row.includes(true))) {
+    return 'The dark parts only land on the bars that hold the lamp, so there is nothing to cut. Try raising the threshold, or make the drawing larger.';
+  }
+  return null;
+};
+
 function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[] {
   if (cutout.columns < 3 || cutout.rows < 3) {
     throw new Error('Cutout mask resolution must be at least 3x3.');
@@ -146,36 +195,11 @@ function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[
   const openingRadius = pocketRadius;
   const domeShellThickness = wallThickness;
   const domeOuterTopRadius = openingRadius + domeShellThickness;
-  const epsilon = 1e-6;
 
   const columns = cutout.columns;
   const rows = cutout.rows;
   const angleStep = (2 * Math.PI) / columns;
-  const pillarCount = Math.max(3, Math.round(params.pillarCount));
-  const pillarStep = (2 * Math.PI) / pillarCount;
-  const minPillarWidth = wallThickness / Math.max(innerRadius, epsilon);
-  const targetPillarWidth = pillarStep * 0.25;
-  const pillarWidth = Math.min(pillarStep, Math.max(targetPillarWidth, minPillarWidth));
-  const pillarHalf = pillarWidth / 2;
-
-  const pillarColumns = Array.from({ length: columns }, () => false);
-  for (let col = 0; col < columns; col++) {
-    const angle = (col + 0.5) * angleStep;
-    const normalized = (angle + 2 * Math.PI) % (2 * Math.PI);
-    const pillarIndex = Math.round(normalized / pillarStep) % pillarCount;
-    const center = pillarIndex * pillarStep;
-    const delta = Math.abs(normalized - center);
-    const wrapped = Math.min(delta, 2 * Math.PI - delta);
-    pillarColumns[col] = wrapped <= pillarHalf + epsilon;
-  }
-
-  const holes = Array.from({ length: rows }, (_row, row) =>
-    pillarColumns.map(
-      (isPillar, col) =>
-        row > 0 && row < rows - 1 && !isPillar && (cutout.data[row]?.[col] ?? false)
-    )
-  );
-  separateTouchingHoles(holes, columns);
+  const holes = findHoles(cutout, params);
   const isSolid = (row: number, col: number): boolean => !(holes[row]?.[col] ?? false);
 
   const addRadialFace = (angle: number, zBottom: number, zTop: number, flip: boolean): void => {

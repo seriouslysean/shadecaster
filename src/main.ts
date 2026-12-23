@@ -1,6 +1,12 @@
 import { processImage } from './lib/image-processor';
 import type { ProcessingParams, CutoutMask } from './lib/image-processor';
-import { exportSTL, downloadSTL, type GeometryParams, type StlFormat } from './lib/stl-generator';
+import {
+  downloadSTL,
+  explainNoOpenings,
+  exportSTL,
+  type GeometryParams,
+  type StlFormat,
+} from './lib/stl-generator';
 import { clamp } from './lib/utils';
 
 const TEA_LIGHT_DIAMETER = 38;
@@ -144,6 +150,15 @@ const getGeometryParams = (): GeometryParams => ({
 
 const getStlFormat = (): StlFormat => (stlFormatInput.value === 'ascii' ? 'ascii' : 'binary');
 
+const offerDownload = (message: string): void => {
+  if (!state.mask) {
+    return;
+  }
+  const problem = explainNoOpenings(state.mask, getGeometryParams());
+  setDownloadVisible(problem === null);
+  setInfo(problem ?? message);
+};
+
 const runProcessing = (successMessage: string): void => {
   if (!state.image) {
     return;
@@ -152,8 +167,7 @@ const runProcessing = (successMessage: string): void => {
   try {
     const params = getProcessingParams();
     state.mask = processImage(state.image, params);
-    setDownloadVisible(true);
-    setInfo(successMessage);
+    offerDownload(successMessage);
   } catch (error) {
     console.error('Error processing image:', error);
     state.mask = null;
@@ -196,6 +210,15 @@ const handleRangeInput = (): void => {
 angularResolutionInput.addEventListener('input', handleRangeInput);
 thresholdInput.addEventListener('input', handleRangeInput);
 updateRangeLabels();
+
+// These two set how wide the bars are, so they can close the last opening, or make room for one again.
+for (const input of [domeDiameterInput, wallThicknessInput]) {
+  input.addEventListener('change', () => {
+    if (processingTimeout === null) {
+      offerDownload('Ready to download.');
+    }
+  });
+}
 
 imageUpload.addEventListener('change', async (event) => {
   const file = (event.currentTarget as HTMLInputElement).files?.[0];

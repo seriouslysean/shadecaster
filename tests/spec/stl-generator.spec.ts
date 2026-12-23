@@ -27,6 +27,9 @@ const solidMask = makeMask(12, 12, () => false);
 const holeParams = { ...DEFAULT_PARAMS, pillarCount: 3 };
 const holeMask = makeMask(12, 12, (row, col) => col === 1 && row >= 3 && row <= 5);
 
+const maskOf = (cells: number[][]) =>
+  makeMask(12, 12, (row, col) => cells.some(([r, c]) => r === row && c === col));
+
 const facetsOf = async (mask = solidMask, params = DEFAULT_PARAMS): Promise<Facet[]> =>
   centered(parseBinaryStl(await exportSTL(mask, params).arrayBuffer()));
 
@@ -65,17 +68,17 @@ test.describe('STL format (binary)', () => {
     ((Math.sin(Math.PI / 6) / 2) * (S.outerRadius ** 2 - S.innerRadius ** 2) * noPillars.wallHeight) / 12;
 
   for (const { name, cells, cut } of [
-    { name: 'touch at a corner, lower one to the right', cells: [[4, 1], [5, 2]], cut: 1 },
-    { name: 'touch at a corner, lower one to the left', cells: [[4, 2], [5, 1]], cut: 1 },
-    { name: 'touch at a corner across column 0', cells: [[4, 11], [5, 0]], cut: 1 },
-    { name: 'share their sides', cells: [[4, 1], [5, 1], [5, 2]], cut: 3 },
+    { name: 'touch at a corner, lower one to the right', cells: [[4, 1], [5, 2]], cut: [[4, 1]] },
+    { name: 'touch at a corner, lower one to the left', cells: [[4, 2], [5, 1]], cut: [[4, 2]] },
+    { name: 'touch at a corner across column 0', cells: [[4, 11], [5, 0]], cut: [[4, 11]] },
+    { name: 'share their sides', cells: [[4, 1], [5, 1], [5, 2]], cut: [[4, 1], [5, 1], [5, 2]] },
   ]) {
-    test(`D11: hole cells that ${name}: two facets per edge, ${cut} of ${cells.length} cut`, async () => {
-      const mask = makeMask(12, 12, (row, col) => cells.some(([r, c]) => r === row && c === col));
-      const facets = await facetsOf(mask, noPillars);
+    test(`D11: hole cells that ${name}: two facets per edge, ${cut.length} of ${cells.length} cut`, async () => {
+      const facets = await facetsOf(maskOf(cells), noPillars);
       expect(edgeReport(facets).nonManifold).toBe(0);
+      expect(facets).toEqual(await facetsOf(maskOf(cut), noPillars));
       const removed = signedVolume(await facetsOf(solidMask, noPillars)) - signedVolume(facets);
-      expect(removed / cellVolume).toBeCloseTo(cut, 2);
+      expect(removed / cellVolume).toBeCloseTo(cut.length, 2);
     });
   }
 

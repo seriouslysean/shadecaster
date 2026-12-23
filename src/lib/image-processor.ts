@@ -175,13 +175,19 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
   const rows = maskResolution;
   const data = buildRadialMask(imageData, threshold, columns, rows);
 
-  // Judged on the mask: the lamp uses only the disc inside the square image. Its first and last row
-  // are always solid (`isSolid` in stl-generator.ts), so nothing dark there can cut. Judged on the
-  // pixels too: a blend can be dark where no pixel is, between white and a nearly visible black.
-  const cuts = data.slice(1, -1).some((row) => row.includes(true));
-  if (!cuts || !hasPixel(imageData, threshold, true)) {
+  // Judged on the pixels: a blend can be dark where no pixel is, between white and a nearly visible
+  // black.
+  if (!hasPixel(imageData, threshold, true)) {
     throw new Error(
-      'Image is all white/transparent. Please provide an image with dark silhouette content. Try raising the threshold.'
+      'No visible pixel is darker than the threshold, so there is nothing to cut. Try raising the threshold, or use an image with a dark silhouette.'
+    );
+  }
+
+  // Judged on the mask: the lamp uses only the disc inside the square image. Its first and last row
+  // are always solid (`findHoles` in stl-generator.ts), so nothing dark there can cut.
+  if (!data.slice(1, -1).some((row) => row.includes(true))) {
+    throw new Error(
+      'The dark parts are too small, or outside the circle that fits in the image, so there is nothing to cut. Make the drawing larger or move it toward the middle.'
     );
   }
 
