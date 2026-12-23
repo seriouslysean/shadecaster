@@ -31,8 +31,8 @@ drop the marker. Every other spec test passes and guards behavior that is alread
 
 | Routine | Spec | Code |
 | --- | --- | --- |
-| `samplePixel`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma <= threshold, but white never is (app rule), with a margin of 1e-6 / alpha for rounding: under 1e-8 of a gray level. | BT.601 weights: **D9** |
-| `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches; gray stays multiplied by alpha until `isDark` compares it |
+| `samplePixel`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule). At equality the luma's own rounding decides, the same for every pixel of that color: #808080 computes to just under 128 and is dark there. | BT.601 weights: **D9** |
+| `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches, written as steps between samples so that a flat color stays exact; gray stays multiplied by alpha until `isDark` compares it |
 | `sampleSupersampled` | Mean of the five taps (app rule). Same alpha rule as above. | Matches |
 | `buildRadialMask` | Cell (row, col) samples angle (col + 0.5) * 2π / columns and radius maxRadius * (rows - 1 - row) / (rows - 1), around the image center ((w - 1) / 2, (h - 1) / 2). | Matches. See O1, O2, O5 |
 | `processImage` checks | "No dark content" is judged on the pixels the mask samples: the inscribed disc. "All dark" is judged on the whole image, because an all-dark disc still makes a lamp (app rule). | Matches. Dark content only under a pillar or in the first or last row (O5) passes and cuts nothing |

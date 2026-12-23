@@ -35,7 +35,7 @@ test.describe('Polar sampling', () => {
     expect(mask.rows).toBe(SIZE);
   });
 
-  test('pixel is dark when alpha >= 128 and luma is under the threshold', () => {
+  test('pixel is dark when alpha >= 128 and luma < threshold', () => {
     // Left half: black at alpha 127 (transparent enough to read as light). Right: opaque black.
     const mask = run((x) => (x < SIZE / 2 ? [0, 0, 0, 127] : BLACK));
     const row = rowAt(CENTER / 2);
@@ -43,23 +43,20 @@ test.describe('Polar sampling', () => {
     expect(mask.data[row]?.[colAt(0)]).toBe(true);
   });
 
-  test('gray equal to the threshold is dark everywhere, so a #808080 drawing cuts at the default', () => {
-    // Its luma computes to just under 128, and the weighted sums to 128 at some points.
-    const mask = run((x) => (x < SIZE / 2 ? [128, 128, 128, 255] : WHITE));
-    const insideTheGray = mask.data
-      .slice(0, rowAt(10))
-      .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
-    expect(insideTheGray.flat()).not.toContain(false);
-  });
-
-  test('white is light at the highest threshold too', () => {
-    // Rounding in the weighted sums can leave white just below 255.
-    const mask = run((x, y) => (inBlock(x, y) ? BLACK : WHITE), 255);
-    const awayFromBlock = mask.data.map((row) =>
-      row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) > 30)
-    );
-    expect(dark(awayFromBlock)).toBe(0);
-  });
+  // At equality the luma's own rounding decides; the sums must not decide again at each point.
+  for (const [gray, isDark] of [[64, true], [128, true], [192, false], [255, false]] as const) {
+    test(`a flat gray of ${gray} is ${isDark ? 'dark' : 'light'} everywhere at threshold ${gray}`, () => {
+      const mask = run((x) => {
+        const background = isDark ? 255 : 0;
+        const value = x < SIZE / 2 ? gray : background;
+        return [value, value, value, 255];
+      }, gray);
+      const insideTheGray = mask.data
+        .slice(0, rowAt(10))
+        .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
+      expect(insideTheGray.flat()).not.toContain(!isDark);
+    });
+  }
 });
 
 test.describe('Colour and alpha', () => {

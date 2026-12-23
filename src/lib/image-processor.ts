@@ -33,6 +33,13 @@ const samplePixel = (
   return { premultipliedGray: gray * alpha, alpha };
 };
 
+// Written as steps from one sample to the next, so equal samples give exactly their value: summed
+// weights are off by a rounding error, which scatters light and dark over a gray at the threshold.
+const mix = (a: Sample, b: Sample, t: number): Sample => ({
+  premultipliedGray: a.premultipliedGray + (b.premultipliedGray - a.premultipliedGray) * t,
+  alpha: a.alpha + (b.alpha - a.alpha) * t,
+});
+
 const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
   const { width, height, data } = imageData;
   const clampedX = clamp(x, 0, width - 1);
@@ -49,19 +56,7 @@ const sampleBilinear = (imageData: ImageData, x: number, y: number): Sample => {
   const p01 = samplePixel(data, width, x0, y1);
   const p11 = samplePixel(data, width, x1, y1);
 
-  const w00 = (1 - dx) * (1 - dy);
-  const w10 = dx * (1 - dy);
-  const w01 = (1 - dx) * dy;
-  const w11 = dx * dy;
-
-  return {
-    premultipliedGray:
-      p00.premultipliedGray * w00 +
-      p10.premultipliedGray * w10 +
-      p01.premultipliedGray * w01 +
-      p11.premultipliedGray * w11,
-    alpha: p00.alpha * w00 + p10.alpha * w10 + p01.alpha * w01 + p11.alpha * w11,
-  };
+  return mix(mix(p00, p10, dx), mix(p01, p11, dx), dy);
 };
 
 const sampleSupersampled = (imageData: ImageData, x: number, y: number): Sample => {
@@ -73,27 +68,13 @@ const sampleSupersampled = (imageData: ImageData, x: number, y: number): Sample 
     sampleBilinear(imageData, x - spread, y + spread),
     sampleBilinear(imageData, x + spread, y + spread),
   ];
-  const total = samples.length;
-  const sum = samples.reduce(
-    (acc, sample) => {
-      acc.premultipliedGray += sample.premultipliedGray;
-      acc.alpha += sample.alpha;
-      return acc;
-    },
-    { premultipliedGray: 0, alpha: 0 }
-  );
-  return {
-    premultipliedGray: sum.premultipliedGray / total,
-    alpha: sum.alpha / total,
-  };
+  // The running mean, exact for equal samples like `mix`.
+  return samples.reduce((mean, sample, i) => mix(mean, sample, 1 / (i + 1)));
 };
 
-// alpha >= 128, gray <= threshold and not white, without the division. The margin absorbs rounding
-// in the weighted sums, which would otherwise scatter light and dark over a flat gray.
+// alpha >= 128 and gray < threshold, without the division.
 const isDark = ({ alpha, premultipliedGray }: Sample, threshold: number): boolean =>
-  alpha >= 128 &&
-  premultipliedGray <= threshold * alpha + 1e-6 &&
-  premultipliedGray < 255 * alpha - 1e-6;
+  alpha >= 128 && premultipliedGray < threshold * alpha;
 
 const hasLightPixel = (imageData: ImageData, threshold: number): boolean => {
   for (let y = 0; y < imageData.height; y++) {
