@@ -63,6 +63,12 @@ test.describe('Polar sampling', () => {
 const speck = (x: number, y: number): [number, number, number, number] =>
   Math.hypot(x - CENTER, y - CENTER) < 1 ? [100, 100, 100, 255] : WHITE;
 
+// The black corner is outside the disc: without it the image is refused before any blending.
+const whiteBesideClear = (x: number, y: number): [number, number, number, number] => {
+  if (x === 0 && y === 0) return BLACK;
+  return x < SIZE / 2 ? WHITE : CLEAR;
+};
+
 test.describe('Colour and alpha', () => {
   test('transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
     const threshold = 200;
@@ -87,12 +93,7 @@ test.describe('Colour and alpha', () => {
   });
 
   test('white next to transparency has nothing dark at threshold 255', () => {
-    // The black corner is outside the disc: without it the image is refused before any blending.
-    const picture = (x: number, y: number): [number, number, number, number] => {
-      if (x === 0 && y === 0) return BLACK;
-      return x < SIZE / 2 ? WHITE : CLEAR;
-    };
-    expect(() => run(picture, 255)).toThrow('all white');
+    expect(() => run(whiteBesideClear, 255)).toThrow('all white');
   });
 
   test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
