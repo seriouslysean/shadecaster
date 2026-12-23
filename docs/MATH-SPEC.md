@@ -46,7 +46,7 @@ spec: it fails until the math is fixed, and the fix drops the marker.
 | `generateGeometry` topology | Each triangle shares two vertices with each neighbor (vertex-to-vertex rule) [STL]; so every edge is used by exactly two facets. | Matches. Two holes that touch only at a corner would share an edge between four facets, so `separateTouchingHoles` closes the lower of the two cells (app rule). The solid cells that met there are then joined by a whole cell |
 | `toFacet` placement | All vertex coordinates positive and nonzero (all-positive octant) [STL]. | Matches. `generateGeometry` builds around the z axis, on z = 0; the export moves the lamp so that its lowest x, y and z are 0.01 mm |
 | `formatStlNumber`, `generateAsciiSTL` | `solid` ... `facet normal` / `outer loop` / 3 x `vertex` / `endloop` / `endfacet` ... `endsolid` [STL]. Numbers in E form, for example `1.23456E+789` [STL]. | Matches. Nine significant digits, so every number reads back as the float32 in the binary file |
-| `explainNoOpenings` | The page offers a lamp only when at least one cell is cut after the pillars, the two solid rows and the corner rule (app rule). `exportSTL` doesn't check it: a solid wall is a valid mesh. | Matches. The mesh is built from the same `findHoles`. At the default sizes the pillars fill the wall from 108 angles up (O4) |
+| `explainNoOpenings` | The page writes a lamp only when at least one cell is cut after the pillars, the two solid rows and the corner rule (app rule). `exportSTL` doesn't check it: a solid wall is a valid mesh. | Matches. The mesh is built from the same `findHoles`. At the default sizes the pillars fill the wall from 108 angles up (O4) |
 | `interpolateRadius` | No source defines the dome profile. | See O3 |
 
 ## Deviations

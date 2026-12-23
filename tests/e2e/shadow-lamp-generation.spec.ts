@@ -156,6 +156,46 @@ test.describe('Shadow Lamp Generator', () => {
     await expect(diameter).toHaveValue('50');
   });
 
+  test('checks for openings again when a size is typed back to what it was', async ({ page }) => {
+    const letLoad = await holdUploads(page);
+    await page.goto('./');
+    const wall = page.locator('#wall-thickness');
+    await enter(page, '#angular-resolution', '30');
+    await enter(page, '#wall-thickness', '5');
+    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
+    await wall.fill('');
+    await letLoad(0);
+    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
+
+    // The browser reports no change: this is the number from before the field was emptied.
+    await wall.fill('5');
+    await wall.blur();
+    await expect(page.locator('#info-text')).toHaveText(/fill the whole wall/);
+    await expect(page.locator('#download-btn')).toBeHidden();
+  });
+
+  test('writes no lamp without openings when Download comes before the size field is left', async ({ page }) => {
+    await page.goto('./');
+    await enter(page, '#angular-resolution', '30');
+    await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
+    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
+    await page.locator('#wall-thickness').fill('5');
+
+    // Clicked by the page, because a mouse click leaves the field first.
+    const files = await page.locator('#download-btn').evaluate((button) => {
+      const createObjectURL = URL.createObjectURL;
+      let written = 0;
+      URL.createObjectURL = (file) => {
+        written += 1;
+        return createObjectURL(file);
+      };
+      (button as HTMLButtonElement).click();
+      return written;
+    });
+    expect(files).toBe(0);
+    await expect(page.locator('#info-text')).toHaveText(/fill the whole wall/);
+  });
+
   const noOpenings: { name: string; sizes: [string, string][]; boxes: Box[]; says: RegExp; change: [string, string] }[] = [
     {
       name: 'the dark parts only land on its bars',

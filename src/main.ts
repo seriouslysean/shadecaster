@@ -139,13 +139,15 @@ const getGeometryParams = (): GeometryParams => ({
 
 const getStlFormat = (): StlFormat => (stlFormatInput.value === 'ascii' ? 'ascii' : 'binary');
 
-const offerDownload = (message: string): void => {
+// Decides for the button and for the file. False means: no lamp to write.
+const offerDownload = (message: string): boolean => {
   if (!state.mask) {
-    return;
+    return false;
   }
   const problem = explainNoOpenings(state.mask, getGeometryParams());
   setDownloadVisible(problem === null);
   setInfo(problem ?? message);
+  return problem === null;
 };
 
 const runProcessing = (successMessage: string): void => {
@@ -200,7 +202,13 @@ angularResolutionInput.addEventListener('input', handleRangeInput);
 thresholdInput.addEventListener('input', handleRangeInput);
 updateRangeLabels();
 
-// `change` comes when the number is finished. A new size can close the last opening, or make room for one.
+// A new size can close the last opening, or make room for one.
+const checkSizes = (): void => {
+  if (processingTimeout === null) {
+    offerDownload('Ready to download.');
+  }
+};
+
 for (const input of [
   domeDiameterInput,
   domeHeightInput,
@@ -209,12 +217,14 @@ for (const input of [
   wallThicknessInput,
   wallHeightInput,
 ]) {
+  // Comes when the number is finished, so it can be limited.
   input.addEventListener('change', () => {
     input.value = String(readNumberInput(input));
-    if (processingTimeout === null) {
-      offerDownload('Ready to download.');
-    }
+    checkSizes();
   });
+  // No `change` comes when the old number is typed back. This one only checks, because it also comes
+  // when the window loses focus in the middle of typing.
+  input.addEventListener('blur', checkSizes);
 }
 
 imageUpload.addEventListener('change', async (event) => {
@@ -248,15 +258,13 @@ imageUpload.addEventListener('change', async (event) => {
 });
 
 downloadBtn.addEventListener('click', () => {
-  const params = getGeometryParams();
-  if (!state.mask) {
+  if (!offerDownload('Ready to download.') || !state.mask) {
     return;
   }
   try {
-    const blob = exportSTL(state.mask, params, getStlFormat());
+    const blob = exportSTL(state.mask, getGeometryParams(), getStlFormat());
     const stlFilename = state.file ? toStlFilename(state.file.name) : 'shadow-lamp.stl';
     downloadSTL(blob, stlFilename);
-    setInfo('Ready to download.');
   } catch (error) {
     console.error('Error building the STL:', error);
     setInfo(error instanceof Error ? error.message : 'Could not build the STL. Please try again.');
