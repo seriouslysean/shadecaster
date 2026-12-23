@@ -35,12 +35,21 @@ test.describe('Polar sampling', () => {
     expect(mask.rows).toBe(SIZE);
   });
 
-  test('pixel is dark when alpha >= 128 and luma < threshold', () => {
+  test('pixel is dark when alpha >= 128 and luma is under the threshold', () => {
     // Left half: black at alpha 127 (transparent enough to read as light). Right: opaque black.
     const mask = run((x) => (x < SIZE / 2 ? [0, 0, 0, 127] : BLACK));
     const row = rowAt(CENTER / 2);
     expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
     expect(mask.data[row]?.[colAt(0)]).toBe(true);
+  });
+
+  test('gray equal to the threshold is dark everywhere, so a #808080 drawing cuts at the default', () => {
+    // Its luma computes to just under 128, and the weighted sums to 128 at some points.
+    const mask = run((x) => (x < SIZE / 2 ? [128, 128, 128, 255] : WHITE));
+    const insideTheGray = mask.data
+      .slice(0, rowAt(10))
+      .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
+    expect(insideTheGray.flat()).not.toContain(false);
   });
 
   test('white is light at the highest threshold too', () => {
@@ -77,7 +86,7 @@ test.describe('Colour and alpha', () => {
 
 test.describe('Input checks', () => {
   test('all-white image is rejected', () => {
-    expect(() => run(() => WHITE)).toThrow(/all white/);
+    expect(() => run(() => WHITE)).toThrow(/all white.*raising/);
   });
 
   test('dark content outside the sampled disc counts as no dark content', () => {
@@ -86,7 +95,7 @@ test.describe('Input checks', () => {
   });
 
   test('all-black image is rejected', () => {
-    expect(() => run(() => BLACK)).toThrow(/all black/);
+    expect(() => run(() => BLACK)).toThrow(/all black.*lowering/);
   });
 
   test('a black disc that fills the sampled disc still makes a lamp: the pillars hold it', () => {
