@@ -154,12 +154,12 @@ test.describe('Shadow Lamp Generator', () => {
   test('Download checks for openings itself, before it writes', async ({ page }) => {
     await page.goto('./');
     await page.locator('#angular-resolution').fill('30');
-    await page.locator('#wall-thickness').fill('5');
     await uploadBoxes(page, 240, [['#000000', 30, 110, 20, 20]]);
-    await expect(page.locator('#info-text')).toHaveText(/fill the whole wall/);
+    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
 
-    // Clicked by the page, because the button is hidden.
+    // The size is set without an `input` event, so the button still shows and only Download can refuse.
     const files = await page.locator('#download-btn').evaluate((button) => {
+      (document.getElementById('wall-thickness') as HTMLInputElement).value = '5';
       let written = 0;
       URL.createObjectURL = () => {
         written += 1;
@@ -171,14 +171,14 @@ test.describe('Shadow Lamp Generator', () => {
     expect(files).toBe(0);
   });
 
-  const noOpenings: { name: string; sizes: [string, string][]; boxes: Box[]; says: RegExp; change: [string, string] }[] = [
+  const noOpenings: { name: string; sizes: [string, string][]; boxes: Box[]; says: RegExp; change: [string, string, string] }[] = [
     {
       name: 'the dark parts only land on its bars',
       sizes: [],
       // The gray square is as light as the threshold; the black line is behind the bar at 0 degrees.
       boxes: [['#808080', 30, 110, 20, 20], ['#000000', 180, 119, 30, 2]],
       says: /only land on the bars.*raising the threshold/,
-      change: ['#threshold', '129'],
+      change: ['#threshold', '128', '129'],
     },
     {
       name: 'its bars fill the wall',
@@ -186,20 +186,24 @@ test.describe('Shadow Lamp Generator', () => {
       boxes: [['#000000', 30, 110, 20, 20]],
       says: /fill the whole wall.*thinner wall/,
       // The number from before the edit, in a field that is not left: the browser sends no `change`.
-      change: ['#wall-thickness', '1.6'],
+      change: ['#wall-thickness', '5', '1.6'],
     },
   ];
-  for (const { name, sizes, boxes, says, change } of noOpenings) {
-    test(`offers no lamp without openings when ${name}, until that is changed`, async ({ page }) => {
+  for (const { name, sizes, boxes, says, change: [field, closed, open] } of noOpenings) {
+    test(`offers no lamp without openings while ${name}`, async ({ page }) => {
       await page.goto('./');
-      for (const [field, value] of sizes) await page.locator(field).fill(value);
+      for (const [input, value] of sizes) await page.locator(input).fill(value);
       await uploadBoxes(page, 240, [['#ffffff', 0, 0, 240, 240], ...boxes]);
       await expect(page.locator('#info-text')).toHaveText(says);
       await expect(page.locator('#download-btn')).toBeHidden();
 
-      await page.locator(change[0]).fill(change[1]);
+      await page.locator(field).fill(open);
       await expect(page.locator('#info-text')).toHaveText('Ready to download.');
       await expect(page.locator('#download-btn')).toBeVisible();
+
+      await page.locator(field).fill(closed);
+      await expect(page.locator('#info-text')).toHaveText(says);
+      await expect(page.locator('#download-btn')).toBeHidden();
     });
   }
 });
