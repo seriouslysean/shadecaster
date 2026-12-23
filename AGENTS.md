@@ -98,11 +98,11 @@ src/
 └── main.ts            # Client-side application logic
 
 tests/
-├── e2e/               # Playwright specs and fixtures (images)
+├── e2e/               # Playwright specs
 └── spec/              # Math spec tests (see docs/TESTING.md)
 
 tools/                 # stl-diff and STL utilities
-scripts/               # test fixture generator
+scripts/               # `check`, what CI runs
 ```
 
 ### Code Quality Standards
@@ -113,11 +113,6 @@ scripts/               # test fixture generator
 - **Comments**: Only where logic isn't self-evident
 
 ## Common Tasks
-
-### Regenerate Test Fixtures
-```bash
-node scripts/generate-test-fixtures.js
-```
 
 ### Preview Production Build
 ```bash

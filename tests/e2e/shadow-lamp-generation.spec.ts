@@ -39,4 +39,36 @@ test.describe('Shadow Lamp Generator', () => {
     });
     await expect(page.locator('#threshold-value')).toContainText('200');
   });
+
+  test('says why when the sizes do not fit together, and downloads once they do', async ({ page }) => {
+    await page.goto('./');
+    const png = await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 100;
+      canvas.height = 100;
+      const ctx = canvas.getContext('2d');
+      ctx?.fillRect(20, 20, 30, 30);
+      return canvas.toDataURL('image/png').split(',')[1] ?? '';
+    });
+    await page.locator('#image-upload').setInputFiles({
+      name: 'square.png',
+      mimeType: 'image/png',
+      buffer: Buffer.from(png, 'base64'),
+    });
+    const info = page.locator('#info-text');
+    await expect(info).toHaveText('Ready to download.');
+
+    // 45 / 2 + 5 is more than the dome's radius of 25.
+    await page.locator('#dome-diameter').fill('50');
+    await page.locator('#tea-light-diameter').fill('45');
+    await page.locator('#wall-thickness').fill('5');
+    await page.locator('#download-btn').click();
+    await expect(info).toHaveText('Tea light hole must be smaller than the dome diameter.');
+
+    await page.locator('#wall-thickness').fill('1.6');
+    const download = page.waitForEvent('download');
+    await page.locator('#download-btn').click();
+    expect((await download).suggestedFilename()).toBe('square.stl');
+    await expect(info).toHaveText('Ready to download.');
+  });
 });
