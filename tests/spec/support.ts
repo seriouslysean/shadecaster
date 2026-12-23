@@ -21,8 +21,8 @@ export const DEFAULT_PARAMS: GeometryParams = {
   pillarCount: 18,
 };
 
-// Radii and heights that generateGeometry derives from DEFAULT_PARAMS
-// (src/lib/stl-generator.ts:108-131), worked by hand.
+// Radii and heights that generateGeometry (src/lib/stl-generator.ts) derives from DEFAULT_PARAMS,
+// worked by hand.
 export const DEFAULT_SHAPE = {
   outerRadius: 30,
   innerRadius: 28.4,
@@ -70,6 +70,25 @@ export const parseBinaryStl = (buffer: ArrayBuffer): Facet[] => {
   return facets;
 };
 
+// The same facets with the lamp's axis on x = y = 0 and its base on z = 0, where the shape helpers
+// below measure from. The file itself holds the lamp away from the origin.
+export const centered = (facets: Facet[]): Facet[] => {
+  const low: Vec = [Infinity, Infinity, Infinity];
+  const high: Vec = [-Infinity, -Infinity, -Infinity];
+  for (const v of facets.flatMap((f) => f.vertices)) {
+    for (const i of [0, 1, 2] as const) {
+      low[i] = Math.min(low[i], v[i]);
+      high[i] = Math.max(high[i], v[i]);
+    }
+  }
+  const [x, y, z] = [(low[0] + high[0]) / 2, (low[1] + high[1]) / 2, low[2]];
+  const move = (v: Vec): Vec => [v[0] - x, v[1] - y, v[2] - z];
+  return facets.map(({ normal, vertices: [a, b, c] }) => ({
+    normal,
+    vertices: [move(a), move(b), move(c)],
+  }));
+};
+
 export const radius = (v: Vec): number => Math.hypot(v[0], v[1]);
 
 export const centroid = (f: Facet): Vec => {
@@ -99,6 +118,10 @@ export const planeFacets = (facets: Facet[], z: number, r0: number, r1: number):
   facets.filter((f) =>
     f.vertices.every((v) => near(v[2], z) && radius(v) > r0 - 1e-3 && radius(v) < r1 + 1e-3)
   );
+
+// Every number of an ASCII STL, facet by facet: the normal, then the three vertices.
+export const asciiNumbers = (text: string): string[] =>
+  [...text.matchAll(/^\s*(?:facet normal|vertex) (\S+) (\S+) (\S+)$/gm)].flatMap((m) => m.slice(1));
 
 const vertexKey = (v: Vec): string => v.map((x) => Math.round(x / 1e-4)).join(',');
 

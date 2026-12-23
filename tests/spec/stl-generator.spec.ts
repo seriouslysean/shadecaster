@@ -1,11 +1,12 @@
 // Spec tests for src/lib/stl-generator.ts. Each test asserts the spec in docs/MATH-SPEC.md, not
-// today's output. A test marked test.fail() is a confirmed deviation (Dn in the doc): it is
-// expected to fail until the math is fixed, and Playwright reports it if it starts passing.
+// today's output. Dn in a name is the deviation the test guards against.
 import { expect, test } from '@playwright/test';
 import { exportSTL } from '../../src/lib/stl-generator';
 import {
   DEFAULT_PARAMS,
   DEFAULT_SHAPE as S,
+  asciiNumbers,
+  centered,
   centroid,
   cylinderFacets,
   edgeReport,
@@ -27,7 +28,7 @@ const holeParams = { ...DEFAULT_PARAMS, pillarCount: 3 };
 const holeMask = makeMask(12, 12, (row, col) => col === 1 && row >= 3 && row <= 5);
 
 const facetsOf = async (mask = solidMask, params = DEFAULT_PARAMS): Promise<Facet[]> =>
-  parseBinaryStl(await exportSTL(mask, params).arrayBuffer());
+  centered(parseBinaryStl(await exportSTL(mask, params).arrayBuffer()));
 
 test.describe('STL format (binary)', () => {
   test('layout: 80-byte header, uint32 count, 50 bytes per facet', async () => {
@@ -58,24 +59,42 @@ test.describe('STL format (binary)', () => {
     expect(edgeReport(await facetsOf(makeMask(240, 240, () => false))).nonManifold).toBe(0);
   });
 
-  test('D11: holes that touch only at a corner keep every edge shared by two facets', async () => {
-    test.fail(true, 'D11: the corner edge is used by four facets; which cell to fill is open');
-    const corner = makeMask(12, 12, (row, col) => (row === 4 && col === 1) || (row === 5 && col === 2));
-    const facets = await facetsOf(corner, { ...DEFAULT_PARAMS, pillarCount: 3 });
-    expect(edgeReport(facets).nonManifold).toBe(0);
-  });
+  // Six pillars on twelve columns fall between the column centers, so every column can be cut.
+  const noPillars = { ...DEFAULT_PARAMS, pillarCount: 6 };
+  const cellVolume =
+    ((Math.sin(Math.PI / 6) / 2) * (S.outerRadius ** 2 - S.innerRadius ** 2) * noPillars.wallHeight) / 12;
+
+  for (const { name, cells, cut } of [
+    { name: 'touch at a corner, lower one to the right', cells: [[4, 1], [5, 2]], cut: 1 },
+    { name: 'touch at a corner, lower one to the left', cells: [[4, 2], [5, 1]], cut: 1 },
+    { name: 'touch at a corner across column 0', cells: [[4, 11], [5, 0]], cut: 1 },
+    { name: 'share their sides', cells: [[4, 1], [5, 1], [5, 2]], cut: 3 },
+  ]) {
+    test(`D11: hole cells that ${name}: two facets per edge, ${cut} of ${cells.length} cut`, async () => {
+      const mask = makeMask(12, 12, (row, col) => cells.some(([r, c]) => r === row && c === col));
+      const facets = await facetsOf(mask, noPillars);
+      expect(edgeReport(facets).nonManifold).toBe(0);
+      const removed = signedVolume(await facetsOf(solidMask, noPillars)) - signedVolume(facets);
+      expect(removed / cellVolume).toBeCloseTo(cut, 2);
+    });
+  }
 
   // With the consistency test below, a positive volume means every normal points out.
   test('signed volume is positive', async () => {
     expect(signedVolume(await facetsOf())).toBeGreaterThan(0);
   });
 
-  test('D6: all vertices lie in the all-positive octant', async () => {
-    test.fail(true, 'D6: the lamp is centred on the origin, so x, y < 0 and the base sits at z = 0');
-    const facets = await facetsOf();
-    const min = Math.min(...facets.flatMap((f) => f.vertices.flat()));
-    expect(min).toBeGreaterThan(0);
-  });
+  for (const [name, params] of [
+    ['the default lamp', DEFAULT_PARAMS],
+    // 22.5 + 0.6 clearance + 2.4 wall = 25.5: the rim around the tea light is wider than the wall (25).
+    ['a rim wider than the wall', { ...DEFAULT_PARAMS, domeDiameter: 50, ledMountDiameter: 45, wallThickness: 2.4 }],
+  ] as const) {
+    test(`D6: all vertices lie in the all-positive octant: ${name}`, async () => {
+      const facets = parseBinaryStl(await exportSTL(solidMask, params).arrayBuffer());
+      const min = Math.min(...facets.flatMap((f) => f.vertices.flat()));
+      expect(min).toBeGreaterThan(0);
+    });
+  }
 
   test('neighbouring facets are wound consistently (each edge traversed both ways)', async () => {
     expect(edgeReport(await facetsOf(holeMask, holeParams)).sameDirection).toBe(0);
@@ -100,13 +119,19 @@ test.describe('STL format (ASCII)', () => {
   });
 
   test('D7: numbers use sign-mantissa-E-sign-exponent form', async () => {
-    test.fail(true, 'D7: formatStlNumber writes fixed-point ("30", "1.6"), not "3.000000E+01"');
-    const text = await exportSTL(solidMask, DEFAULT_PARAMS, 'ascii').text();
-    const numbers = [...text.matchAll(/^\s*(?:facet normal|vertex) (\S+) (\S+) (\S+)$/gm)].flatMap(
-      (m) => m.slice(1)
-    );
+    const numbers = asciiNumbers(await exportSTL(solidMask, DEFAULT_PARAMS, 'ascii').text());
     expect(numbers.length).toBeGreaterThan(0);
-    for (const n of numbers) expect(n).toMatch(/^-?\d\.\d+[eE][-+]\d+$/);
+    expect(numbers.filter((n) => !/^-?\d\.\d+[eE][-+]\d+$/.test(n))).toEqual([]);
+  });
+
+  test('D7: reads back to the same float32 numbers as the binary file', async () => {
+    // Enough columns that some coordinates need all nine digits.
+    const mask = makeMask(48, 12, () => false);
+    const text = await exportSTL(mask, DEFAULT_PARAMS, 'ascii').text();
+    const facets = parseBinaryStl(await exportSTL(mask, DEFAULT_PARAMS).arrayBuffer());
+    // `+ 0` turns a negative zero, which ASCII doesn't keep, into zero.
+    const binary = facets.flatMap((f) => [f.normal, ...f.vertices].flat().map((n) => n + 0));
+    expect(asciiNumbers(text).map((n) => Math.fround(Number(n)))).toEqual(binary);
   });
 });
 

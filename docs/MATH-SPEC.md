@@ -1,12 +1,11 @@
 # Math spec
 
 The correct behavior of each math routine in `src/lib/`, the sources it comes from, and where
-the code deviates. Audited at commit `a322d8a`. D1-D5, D8 and D10 of that audit are fixed; the ids
-of the rest are kept. The others wait for a decision (`cairn:pp61`).
+the code deviates. Audited at commit `a322d8a`.
 
-Tests: `tests/spec/`. A test marked `test.fail()` asserts the spec for a confirmed deviation
-(`Dn` below). It fails today, and Playwright reports it if it starts to pass, so a fix must also
-drop the marker. Every other spec test passes and guards behavior that is already right.
+Tests: `tests/spec/`. `Dn` in a test's name is the deviation of that audit it guards against. A new
+deviation gets the next id, a row under "Deviations" and a test marked `test.fail()` that asserts the
+spec: it fails until the math is fixed, and the fix drops the marker.
 
 ## Sources
 
@@ -14,7 +13,6 @@ drop the marker. Every other spec test passes and guards behavior that is alread
 | --- | --- |
 | STL | 3D Systems, *StereoLithography Interface Specification*, October 1989; as reprinted in M. Burns, *Automated Fabrication* (Prentice Hall, 1993), §6.5, <https://www.fabbers.com/tech/STL_Format> |
 | LoC | Library of Congress, *STL (STereoLithography) File Format, Binary*, fdd000505, <https://www.loc.gov/preservation/digital/formats/fdd/fdd000505.shtml> |
-| 601 | ITU-R BT.601-7 (2011), luma: Y' = 0.299 R' + 0.587 G' + 0.114 B' |
 | 709 | ITU-R BT.709-6 (2015), derivation of the luminance signal: Y' = 0.2126 R' + 0.7152 G' + 0.0722 B' |
 | sRGB | IEC 61966-2-1:1999: sRGB uses the BT.709 primaries and D65 white |
 | FE | W3C, *Filter Effects Module Level 1*, §13.1.1 `grayscale`: weights 0.2126, 0.7152, 0.0722 |
@@ -31,7 +29,7 @@ drop the marker. Every other spec test passes and guards behavior that is alread
 
 | Routine | Spec | Code |
 | --- | --- | --- |
-| `samplePixel`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule). At equality the luma's own rounding decides, the same for every pixel of that color: #808080 computes to just under 128 and is dark there. | BT.601 weights: **D9** |
+| `samplePixel`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule). A gray's luma is that gray, so a gray equal to the threshold is light. | Matches. The weights are whole numbers over 10,000: as fractions they round, and white comes out just under 255 |
 | `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches. What is averaged is alpha * (threshold - luma) and alpha - 128, the distances to the two limits: the same decision except where a blend lands exactly on a limit, and samples that agree can't be rounded to the other side |
 | `sampleSupersampled` | Mean of the five taps (app rule). Same alpha rule as above. | Matches |
 | `buildRadialMask` | Cell (row, col) samples angle (col + 0.5) * 2π / columns and radius maxRadius * (rows - 1 - row) / (rows - 1), around the image center ((w - 1) / 2, (h - 1) / 2). | Matches. See O1, O2, O5 |
@@ -45,28 +43,14 @@ drop the marker. Every other spec test passes and guards behavior that is alread
 | `generateSTL` | 80-byte header, uint32 LE facet count, then per facet: normal, three vertices (12 float32 LE), uint16 attribute = 0 [LoC, STL]. File size 84 + 50n. | Matches |
 | `calculateNormal` | Unit normal by the right-hand rule from the vertex order [STL]. | Matches |
 | `generateGeometry` facet orientation | Each normal points out of the material, and the vertices run counterclockwise seen from outside [STL]. Equivalently, every edge is used by its two facets in opposite directions [PMP] and the signed volume is positive [DT]. | Matches |
-| `generateGeometry` topology | Each triangle shares two vertices with each neighbor (vertex-to-vertex rule) [STL]; so every edge is used by exactly two facets. | Matches for a solid wall (also 240 x 240) and for separate holes. Holes that touch at a corner: **D11** |
-| `polarToCartesian` placement | All vertex coordinates positive and nonzero (all-positive octant) [STL]. | Centered on the origin: **D6** |
-| `formatStlNumber`, `generateAsciiSTL` | `solid` ... `facet normal` / `outer loop` / 3 x `vertex` / `endloop` / `endfacet` ... `endsolid` [STL]. Numbers in E form, for example `1.23456E+789` [STL]. | Structure matches. Fixed-point numbers: **D7** |
+| `generateGeometry` topology | Each triangle shares two vertices with each neighbor (vertex-to-vertex rule) [STL]; so every edge is used by exactly two facets. | Matches. Two holes that touch only at a corner would share an edge between four facets, so `separateTouchingHoles` closes the lower of the two cells (app rule). The solid cells that met there are then joined by a whole cell |
+| `toFacet` placement | All vertex coordinates positive and nonzero (all-positive octant) [STL]. | Matches. `generateGeometry` builds around the z axis, on z = 0; the export moves the lamp so that its lowest x, y and z are 0.01 mm |
+| `formatStlNumber`, `generateAsciiSTL` | `solid` ... `facet normal` / `outer loop` / 3 x `vertex` / `endloop` / `endfacet` ... `endsolid` [STL]. Numbers in E form, for example `1.23456E+789` [STL]. | Matches. Nine significant digits, so every number reads back as the float32 in the binary file |
 | `interpolateRadius` | No source defines the dome profile. | See O3 |
 
 ## Deviations
 
-Each was confirmed by running the input shown; the test named runs the same input. Basis: **source** (a cited rule), **1989** (the letter of the 1989 STL spec, which most current readers relax), **derived** (follows from the sources but no source mandates it for this use), **app** (the code's own contract).
-
-| Id | Basis | Where | Spec says | Code does | Input that shows it | Test |
-| --- | --- | --- | --- | --- | --- | --- |
-| D6 | 1989 | `polarToCartesian`, `centerBottom` | All coordinates positive and nonzero [STL] | Centered on the origin; the base sits at z = 0 | Default params: minimum coordinate -30 | D6 |
-| D7 | 1989 | `formatStlNumber` | ASCII numbers in E form, `1.23456E+789` [STL] | Fixed-point with trailing zeros cut: `0`, `30`, `1.6`; `toFixed(6)` also limits ASCII to 1e-6, coarser than float32 for small values | Default params, `format: 'ascii'` | D7 |
-| D9 | derived | `samplePixel` | sRGB luma uses BT.709 weights [709, sRGB, FE] | BT.601 weights (0.299, 0.587, 0.114) | Pure green (0, 255, 0): code 149.7, spec 182.4. At threshold 160 with a left-green, right-black image, the code reads green as dark and throws "Image is all black"; spec reads it as light | D9 |
-| D11 | source | `generateGeometry`, hole faces | Every edge is used by exactly two facets [STL, PMP] | Two holes that touch only at a corner leave one radial edge used by four facets: the two solid cells there meet in a line | 12 x 12 mask, 3 pillars, holes at row 4 column 1 and row 5 column 2: one edge used four times | D11 |
-
-Severity: D6 and D7 break the letter of the 1989 spec that most current readers relax; whether to
-follow it is the owner's call. D9 rests on the image being sRGB, whose primaries are BT.709's; BT.601
-weights are also common (JPEG/JFIF), so it is the owner's call too. D11 needs two holes, or two solid
-parts, that touch only at a corner. A disc, a square, a rotated square, a star and a thin diagonal
-line at default settings had none; what slicers do with it was not checked. The fix is to fill one of
-the touching cells or to open one, which changes the cut pattern, so it needs a choice.
+None open. D1 to D11 of the audit are fixed.
 
 ## Open decisions (not deviations)
 

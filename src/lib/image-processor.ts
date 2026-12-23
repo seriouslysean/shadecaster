@@ -31,7 +31,8 @@ const samplePixel = (
   const g = data[i + 1] ?? 0;
   const b = data[i + 2] ?? 0;
   const alpha = data[i + 3] ?? 255;
-  const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+  // BT.709 luma, in whole numbers so that a gray's luma is exactly that gray.
+  const gray = (2126 * r + 7152 * g + 722 * b) / 10000;
   return { darkness: alpha * (threshold - gray), opacity: alpha - 128 };
 };
 

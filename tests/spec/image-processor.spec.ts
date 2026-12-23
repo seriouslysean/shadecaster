@@ -1,5 +1,5 @@
-// Spec tests for src/lib/image-processor.ts. See docs/MATH-SPEC.md; test.fail() marks a
-// confirmed deviation (Dn) that is expected to fail until the math is fixed.
+// Spec tests for src/lib/image-processor.ts. See docs/MATH-SPEC.md; Dn in a name is the deviation
+// the test guards against.
 import { expect, test } from '@playwright/test';
 import { processImage } from '../../src/lib/image-processor';
 import { NO_IMAGE, withCanvasPixels } from './support';
@@ -43,18 +43,14 @@ test.describe('Polar sampling', () => {
     expect(mask.data[row]?.[colAt(0)]).toBe(true);
   });
 
-  // At equality the luma's own rounding decides; the sums must not decide again at each point.
-  for (const [gray, isDark] of [[64, true], [128, true], [192, false], [255, false]] as const) {
-    test(`a flat gray of ${gray} is ${isDark ? 'dark' : 'light'} everywhere at threshold ${gray}`, () => {
-      const mask = run((x) => {
-        const background = isDark ? 255 : 0;
-        const value = x < SIZE / 2 ? gray : background;
-        return [value, value, value, 255];
-      }, gray);
+  // Rounding must not put the luma under the threshold, in the weights or in the sums of the samples.
+  for (const gray of [64, 128, 255]) {
+    test(`a flat gray of ${gray} is light everywhere at threshold ${gray}`, () => {
+      const mask = run((x) => (x < SIZE / 2 ? [gray, gray, gray, 255] : BLACK), gray);
       const insideTheGray = mask.data
         .slice(0, rowAt(10))
         .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
-      expect(insideTheGray.flat()).not.toContain(!isDark);
+      expect(insideTheGray.flat()).not.toContain(true);
     });
   }
 });
@@ -97,7 +93,6 @@ test.describe('Colour and alpha', () => {
   });
 
   test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
-    test.fail(true, 'D9: samplePixel uses BT.601 weights; green reads 149.7');
     const mask = run((x) => (x < SIZE / 2 ? GREEN : BLACK), 160);
     const row = rowAt(CENTER / 2);
     expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
