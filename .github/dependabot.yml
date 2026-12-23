@@ -23,6 +23,11 @@ updates:
       - dependency-name: "@types/node"
         update-types: ["version-update:semver-major"]
     groups:
+      # A new linter version can report new problems. When this PR is red, read them.
+      linters:
+        patterns: ["oxlint"]
+        update-types: [minor, patch]
       npm:
         patterns: ["*"]
+        exclude-patterns: ["oxlint"]
         update-types: [minor, patch]
