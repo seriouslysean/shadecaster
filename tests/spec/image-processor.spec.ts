@@ -84,4 +84,13 @@ test.describe('Input checks', () => {
     // A dark 10 x 10 corner sits about 162 px from the centre, outside the 119.5 px disc.
     expect(() => run((x, y) => (x < 10 && y < 10 ? BLACK : WHITE))).toThrow(/all white/);
   });
+
+  test('all-black image is rejected', () => {
+    expect(() => run(() => BLACK)).toThrow(/all black/);
+  });
+
+  test('a black disc that fills the sampled disc still makes a lamp: the pillars hold it', () => {
+    const mask = run((x, y) => (Math.hypot(x - CENTER, y - CENTER) <= SIZE / 2 ? BLACK : WHITE));
+    expect(dark(mask.data)).toBe(SIZE * SIZE);
+  });
 });

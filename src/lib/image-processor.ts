@@ -88,10 +88,21 @@ const sampleSupersampled = (imageData: ImageData, x: number, y: number): Sample 
   };
 };
 
-// gray < threshold, without the division. The margin absorbs rounding in the weighted sums, which
-// would otherwise put pure white below a threshold of 255.
-const isDarker = (sample: Sample, threshold: number): boolean =>
-  threshold * sample.alpha - sample.premultipliedGray > 1e-6;
+// alpha >= 128 and gray < threshold, without the division. The margin absorbs rounding in the
+// weighted sums, which would otherwise put pure white below a threshold of 255.
+const isDark = (sample: Sample, threshold: number): boolean =>
+  sample.alpha >= 128 && threshold * sample.alpha - sample.premultipliedGray > 1e-6;
+
+const hasLightPixel = (imageData: ImageData, threshold: number): boolean => {
+  for (let y = 0; y < imageData.height; y++) {
+    for (let x = 0; x < imageData.width; x++) {
+      if (!isDark(samplePixel(imageData.data, imageData.width, x, y), threshold)) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
 
 const buildRadialMask = (
   imageData: ImageData,
@@ -122,8 +133,7 @@ const buildRadialMask = (
       const angle = (col + 0.5) * angleStep;
       const x = centerX + Math.cos(angle) * radius;
       const y = centerY + Math.sin(angle) * radius;
-      const sample = sampleSupersampled(imageData, x, y);
-      rowData[col] = sample.alpha >= 128 && isDarker(sample, threshold);
+      rowData[col] = isDark(sampleSupersampled(imageData, x, y), threshold);
     }
   }
 
@@ -168,17 +178,16 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
   const columns = maskResolution;
   const rows = maskResolution;
   const data = buildRadialMask(imageData, threshold, columns, rows);
-  // Judged on the mask: the lamp uses only the disc inside the square image.
-  const hasAnyDark = data.some((row) => row.includes(true));
-  const hasAnyLight = data.some((row) => row.includes(false));
 
-  if (!hasAnyDark) {
+  // Judged on the mask: the lamp uses only the disc inside the square image.
+  if (!data.some((row) => row.includes(true))) {
     throw new Error(
       'Image is all white/transparent. Please provide an image with dark silhouette content. Try lowering the threshold.'
     );
   }
 
-  if (!hasAnyLight) {
+  // Judged on the whole image: a disc that is all dark still makes a lamp, held by its pillars.
+  if (!hasLightPixel(imageData, threshold)) {
     throw new Error(
       'Image is all black. Please provide an image with a clear silhouette. Try raising the threshold.'
     );

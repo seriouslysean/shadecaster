@@ -31,11 +31,11 @@ drop the marker. Every other spec test passes and guards behavior that is alread
 
 | Routine | Spec | Code |
 | --- | --- | --- |
-| `samplePixel`, `isDarker` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule). | BT.601 weights: **D9** |
-| `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches; gray stays multiplied by alpha until `isDarker` compares it |
+| `samplePixel`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule), with a margin of 1e-6 / alpha for rounding: under 1e-8 of a gray level. | BT.601 weights: **D9** |
+| `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches; gray stays multiplied by alpha until `isDark` compares it |
 | `sampleSupersampled` | Mean of the five taps (app rule). Same alpha rule as above. | Matches |
 | `buildRadialMask` | Cell (row, col) samples angle (col + 0.5) * 2π / columns and radius maxRadius * (rows - 1 - row) / (rows - 1), around the image center ((w - 1) / 2, (h - 1) / 2). | Matches. See O1, O2, O5 |
-| `processImage` checks | "No dark content" and "all dark" are judged on the pixels the mask samples: the inscribed disc. | Matches: judged on the mask itself |
+| `processImage` checks | "No dark content" is judged on the pixels the mask samples: the inscribed disc. "All dark" is judged on the whole image, because an all-dark disc still makes a lamp (app rule). | Matches. Dark content only under a pillar or in the first or last row (O5) passes and cuts nothing |
 | `getMaskResolution` | clamp(round(12 * angularResolution), 240, 720) (app rule). | Matches. See O4 |
 
 ### `src/lib/stl-generator.ts`
@@ -63,9 +63,10 @@ Each was confirmed by running the input shown; the test named runs the same inpu
 
 Severity: D6 and D7 break the letter of the 1989 spec that most current readers relax; whether to
 follow it is the owner's call. D9 rests on the image being sRGB, whose primaries are BT.709's; BT.601
-weights are also common (JPEG/JFIF), so it is the owner's call too. D11 happens in most real images,
-at every diagonal outline; slicers print it, and some report the mesh as non-manifold. The fix is to
-fill one of the touching cells or to open one, which changes the cut pattern, so it needs a choice.
+weights are also common (JPEG/JFIF), so it is the owner's call too. D11 needs two holes, or two solid
+parts, that touch only at a corner. A disc, a square, a rotated square, a star and a thin diagonal
+line at default settings had none; what slicers do with it was not checked. The fix is to fill one of
+the touching cells or to open one, which changes the cut pattern, so it needs a choice.
 
 ## Open decisions (not deviations)
 
