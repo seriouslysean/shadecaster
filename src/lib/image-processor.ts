@@ -88,10 +88,10 @@ const sampleSupersampled = (imageData: ImageData, threshold: number, x: number, 
 
 const isDark = ({ darkness, opacity }: Sample): boolean => opacity >= 0 && darkness > 0;
 
-const hasLightPixel = (imageData: ImageData, threshold: number): boolean => {
+const hasPixel = (imageData: ImageData, threshold: number, dark: boolean): boolean => {
   for (let y = 0; y < imageData.height; y++) {
     for (let x = 0; x < imageData.width; x++) {
-      if (!isDark(samplePixel(imageData.data, imageData.width, threshold, x, y))) {
+      if (isDark(samplePixel(imageData.data, imageData.width, threshold, x, y)) === dark) {
         return true;
       }
     }
@@ -175,15 +175,17 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
   const data = buildRadialMask(imageData, threshold, columns, rows);
 
   // Judged on the mask: the lamp uses only the disc inside the square image. Its first and last row
-  // are always solid (`isSolid` in stl-generator.ts), so nothing dark there can cut.
-  if (!data.slice(1, -1).some((row) => row.includes(true))) {
+  // are always solid (`isSolid` in stl-generator.ts), so nothing dark there can cut. Judged on the
+  // pixels too: a blend can be dark where no pixel is, between white and a nearly visible black.
+  const cuts = data.slice(1, -1).some((row) => row.includes(true));
+  if (!cuts || !hasPixel(imageData, threshold, true)) {
     throw new Error(
       'Image is all white/transparent. Please provide an image with dark silhouette content. Try raising the threshold.'
     );
   }
 
   // Judged on the whole image: a disc that is all dark still makes a lamp, held by its pillars.
-  if (!hasLightPixel(imageData, threshold)) {
+  if (!hasPixel(imageData, threshold, false)) {
     throw new Error(
       'Image is all black. Please provide an image with a clear silhouette. Try lowering the threshold.'
     );

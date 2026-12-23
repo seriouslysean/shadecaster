@@ -80,6 +80,12 @@ test.describe('Colour and alpha', () => {
     expect(() => run(speck, 110)).toThrow('all white');
   });
 
+  test('black under half opacity on white is rejected: no pixel is dark, though a blend can be', () => {
+    expect(() =>
+      run((x, y) => (x >= 180 && x < 210 && y >= 119 && y < 121 ? [0, 0, 0, 127] : WHITE))
+    ).toThrow('all white');
+  });
+
   test('white next to transparency has nothing dark at threshold 255', () => {
     expect(() => run((x) => (x < SIZE / 2 ? WHITE : CLEAR), 255)).toThrow('all white');
   });

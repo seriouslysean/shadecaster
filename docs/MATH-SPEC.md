@@ -35,7 +35,7 @@ drop the marker. Every other spec test passes and guards behavior that is alread
 | `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches. What is averaged is alpha * (threshold - luma) and alpha - 128, the distances to the two limits: the same decision except where a blend lands exactly on a limit, and samples that agree can't be rounded to the other side |
 | `sampleSupersampled` | Mean of the five taps (app rule). Same alpha rule as above. | Matches |
 | `buildRadialMask` | Cell (row, col) samples angle (col + 0.5) * 2π / columns and radius maxRadius * (rows - 1 - row) / (rows - 1), around the image center ((w - 1) / 2, (h - 1) / 2). | Matches. See O1, O2, O5 |
-| `processImage` checks | "No dark content" is judged on the pixels the mask samples, without the two rows that are always solid (O5). "All dark" is judged on the whole image, because an all-dark disc still makes a lamp (app rule). | Matches. Dark content only under a pillar passes and cuts nothing |
+| `processImage` checks | "No dark content" is judged on the pixels, and on what the mask samples of them without the two rows that are always solid (O5). "All dark" is judged on the whole image, because an all-dark disc still makes a lamp (app rule). | Matches. Dark content only under a pillar passes and cuts nothing |
 | `getMaskResolution` | clamp(round(12 * angularResolution), 240, 720) (app rule). | Matches. See O4 |
 
 ### `src/lib/stl-generator.ts`
