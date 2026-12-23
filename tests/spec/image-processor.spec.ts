@@ -87,7 +87,12 @@ test.describe('Colour and alpha', () => {
   });
 
   test('white next to transparency has nothing dark at threshold 255', () => {
-    expect(() => run((x) => (x < SIZE / 2 ? WHITE : CLEAR), 255)).toThrow('all white');
+    // The black corner is outside the disc: without it the image is refused before any blending.
+    const picture = (x: number, y: number): [number, number, number, number] => {
+      if (x === 0 && y === 0) return BLACK;
+      return x < SIZE / 2 ? WHITE : CLEAR;
+    };
+    expect(() => run(picture, 255)).toThrow('all white');
   });
 
   test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
