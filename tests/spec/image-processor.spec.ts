@@ -9,7 +9,7 @@ const CENTER = (SIZE - 1) / 2;
 const WHITE: Rgba = [255, 255, 255, 255];
 const BLACK: Rgba = [0, 0, 0, 255];
 const HALF_CLEAR: Rgba = [0, 0, 0, 130];
-const RED: Rgba = [255, 0, 0, 255];
+const ORANGE: Rgba = [255, 128, 0, 255];
 
 const run = (pixel: (x: number, y: number) => Rgba, threshold = 128) =>
   withCanvasPixels(pixel, () => processImage(NO_IMAGE, { threshold, repeat: 1 }));
@@ -58,10 +58,11 @@ test.describe('Colour and alpha', () => {
     ).toThrow('No visible pixel is darker');
   });
 
-  // Light at the whole number under its luma, dark at the next. The weights of BT.601 give 76.
-  test('D9: luma uses the BT.709 weights of sRGB: pure red reads 54.2', () => {
-    expect(isDarkAt(54, RED)).toBe(false);
-    expect(isDarkAt(55, RED)).toBe(true);
+  // Light at the whole number under its luma, dark at the next. The weights of BT.601 give 151, and with
+  // any two weights swapped it is over 30 off.
+  test('D9: luma uses the BT.709 weights of sRGB: orange reads 145.8', () => {
+    expect(isDarkAt(145, ORANGE)).toBe(false);
+    expect(isDarkAt(146, ORANGE)).toBe(true);
   });
 });
 
