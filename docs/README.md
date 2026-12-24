@@ -32,13 +32,14 @@ npm run preview
 ### Testing
 
 ```bash
-# Run lint + typecheck + build
-npm run ci
+# Run lint, typecheck, build and the E2E tests, as CI does
+scripts/check
 
 # Or run checks individually
 npm run lint
 npm run typecheck
 npm run build
+npm run test:e2e
 ```
 
 ### Tools
