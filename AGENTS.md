@@ -43,15 +43,7 @@ npm run build
 
 Ensures the project builds successfully for production.
 
-### 4. Full CI Validation
-
-```bash
-npm run ci
-```
-
-Runs lint + typecheck + build in one command (same as CI pipeline).
-
-### 5. E2E Tests
+### 4. E2E Tests
 
 E2E tests are Playwright specs in `tests/e2e/`. Playwright starts `astro preview` itself (see `playwright.config.ts`), so build first. CI does the same.
 
@@ -62,6 +54,14 @@ npm run test:e2e
 # Or use interactive mode for debugging
 npm run test:e2e:ui
 ```
+
+### All of them at once
+
+```bash
+scripts/check
+```
+
+Runs lint, typecheck, build and the E2E tests, as CI does.
 
 ## All Checks Must Pass
 
