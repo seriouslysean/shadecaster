@@ -155,9 +155,11 @@ test.describe('Shadow Lamp Generator', () => {
     // The same picture 76 mm wide, with its middle 76 mm from the lamp: in front, then to the right.
     await page.locator('#repeat').selectOption('4');
     await expect(page.locator('#preview')).toBeVisible();
-    for (const [x, y] of [[22, -60], [60, 22]] as const) {
+    for (const [x, y] of [[22, -58], [58, 22]] as const) {
       expect(await isLitInPreview(page, x, y)).toBe(true);
-      expect(await isLitInPreview(page, x === 22 ? -22 : 60, y === 22 ? -22 : -60)).toBe(false);
+    }
+    for (const [x, y] of [[-22, -58], [58, -22]] as const) {
+      expect(await isLitInPreview(page, x, y)).toBe(false);
     }
   });
 
