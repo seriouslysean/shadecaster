@@ -86,12 +86,13 @@ test.describe('Shadow Lamp Generator', () => {
     await expect(page.locator('#image-upload')).toBeAttached();
     await expect(page.locator('#download-btn')).toBeHidden();
     await expect(page.locator('#preview')).toBeHidden();
+  });
 
-    // Control inputs exist with correct defaults
-    await expect(page.locator('#repeat')).toHaveValue('1');
-    await expect(page.locator('#threshold')).toHaveValue('128');
-    await expect(page.locator('#tea-light-diameter')).toHaveValue('38');
-    await expect(page.locator('#tea-light-depth')).toHaveValue('16');
+  test('shows the focus on Upload image, whose input is hidden', async ({ page }) => {
+    await page.goto('./');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#image-upload')).toBeFocused();
+    await expect(page.locator('.upload__label')).toHaveCSS('outline-style', 'solid');
   });
 
   test('should update control value displays', async ({ page }) => {

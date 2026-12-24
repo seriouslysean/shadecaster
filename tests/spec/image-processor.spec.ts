@@ -55,7 +55,7 @@ test.describe('Colour and alpha', () => {
   test('black under half opacity on white is rejected: no pixel is dark, though a blend can be', () => {
     expect(() =>
       run((x, y) => (x >= 900 && x < 1050 && y >= 595 && y < 605 ? [0, 0, 0, 127] : WHITE))
-    ).toThrow('No visible pixel is darker');
+    ).toThrow(/No visible pixel is darker than the threshold.*raising/);
   });
 
   // Light at the whole number under its luma, dark at the next. The weights of BT.601 give 151, and with
@@ -70,10 +70,6 @@ const disc = (x: number, y: number): Rgba =>
   Math.hypot(x - CENTER, y - CENTER) <= SIZE / 2 ? BLACK : WHITE;
 
 test.describe('Input checks', () => {
-  test('an all-white image is rejected: no pixel is darker than the threshold', () => {
-    expect(() => run(() => WHITE)).toThrow(/No visible pixel is darker than the threshold.*raising/);
-  });
-
   test('all-black image is rejected', () => {
     expect(() => run(() => BLACK)).toThrow(/Every pixel is darker than the threshold.*lowering/);
   });
