@@ -1,7 +1,7 @@
 # Shadecaster
 
-Browser-based shadow lamp STL generator: a lamp for an LED tea light that throws a picture on the table
-around it.
+Turn a silhouette into a lamp you can 3D print. With an LED tea light in it, the lamp throws the picture
+on the table around it. It runs in your browser and gives you an STL file.
 
 **LED tea lights only, never a wax candle.** The lamp is plastic and close to the light, and PLA can go
 soft from about 55 °C.
