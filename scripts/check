@@ -1,11 +1,16 @@
-#!/bin/sh
-# Runs what CI runs; prints one line per step and exits nonzero if any step failed.
+#!/usr/bin/env bash
+# Runs what CI runs; prints one line per step with its seconds and exits nonzero if any step failed.
+# After a failure no slow step starts. In CI each step is a job of its own, so all of them report.
 status=0
 for step in lint typecheck build test:e2e; do
+  case $step in
+    build | test:e2e) if [ "$status" -ne 0 ]; then echo "NOT RUN $step"; continue; fi ;;
+  esac
+  start=$SECONDS
   if out=$(npm run --silent "$step" 2>&1); then
-    echo "ok   $step"
+    echo "ok   $step ($((SECONDS - start)) s)"
   else
-    echo "FAIL $step"
+    echo "FAIL $step ($((SECONDS - start)) s)"
     echo "$out"
     status=1
   fi
