@@ -122,7 +122,7 @@ None open. D1 to D11 are fixed.
 
 ## Decisions
 
-No primary source fixes these. The owner settled them on 2026-12-23 by picking the table lamp.
+No primary source fixes these. Settled on 2026-12-23 by choosing the table lamp.
 
 | Id | Topic | Decision |
 | --- | --- | --- |
