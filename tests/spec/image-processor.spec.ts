@@ -1,5 +1,5 @@
-// Spec tests for src/lib/image-processor.ts. See docs/MATH-SPEC.md; test.fail() marks a
-// confirmed deviation (Dn) that is expected to fail until the math is fixed.
+// Spec tests for src/lib/image-processor.ts. See docs/MATH-SPEC.md; Dn in a name is the deviation
+// the test guards against.
 import { expect, test } from '@playwright/test';
 import { processImage } from '../../src/lib/image-processor';
 import { NO_IMAGE, withCanvasPixels } from './support';
@@ -11,6 +11,8 @@ const WHITE: [number, number, number, number] = [255, 255, 255, 255];
 const BLACK: [number, number, number, number] = [0, 0, 0, 255];
 const CLEAR: [number, number, number, number] = [0, 0, 0, 0];
 const GREEN: [number, number, number, number] = [0, 255, 0, 255];
+const RED: [number, number, number, number] = [255, 0, 0, 255];
+const BLUE: [number, number, number, number] = [0, 0, 255, 255];
 
 const run = (pixel: (x: number, y: number) => [number, number, number, number], threshold = 128) =>
   withCanvasPixels(SIZE, pixel, () => processImage(NO_IMAGE, { angularResolution: 18, threshold }));
@@ -43,18 +45,14 @@ test.describe('Polar sampling', () => {
     expect(mask.data[row]?.[colAt(0)]).toBe(true);
   });
 
-  // At equality the luma's own rounding decides; the sums must not decide again at each point.
-  for (const [gray, isDark] of [[64, true], [128, true], [192, false], [255, false]] as const) {
-    test(`a flat gray of ${gray} is ${isDark ? 'dark' : 'light'} everywhere at threshold ${gray}`, () => {
-      const mask = run((x) => {
-        const background = isDark ? 255 : 0;
-        const value = x < SIZE / 2 ? gray : background;
-        return [value, value, value, 255];
-      }, gray);
+  // Rounding must not put the luma under the threshold, in the weights or in the sums of the samples.
+  for (const gray of [64, 128, 255]) {
+    test(`a flat gray of ${gray} is light everywhere at threshold ${gray}`, () => {
+      const mask = run((x) => (x < SIZE / 2 ? [gray, gray, gray, 255] : BLACK), gray);
       const insideTheGray = mask.data
         .slice(0, rowAt(10))
         .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
-      expect(insideTheGray.flat()).not.toContain(!isDark);
+      expect(insideTheGray.flat()).not.toContain(true);
     });
   }
 });
@@ -67,6 +65,15 @@ const speck = (x: number, y: number): [number, number, number, number] =>
 const whiteBesideClear = (x: number, y: number): [number, number, number, number] => {
   if (x === 0 && y === 0) return BLACK;
   return x < SIZE / 2 ? WHITE : CLEAR;
+};
+
+// Black and white fill the other half, so that the picture passes the input checks at any threshold.
+const isDarkAt = (threshold: number, color: [number, number, number, number]) => {
+  const mask = run((x, y) => {
+    if (x < SIZE / 2) return color;
+    return y < SIZE / 2 ? BLACK : WHITE;
+  }, threshold);
+  return mask.data[rowAt(CENTER / 2)]?.[colAt(Math.PI)];
 };
 
 test.describe('Colour and alpha', () => {
@@ -83,40 +90,48 @@ test.describe('Colour and alpha', () => {
   });
 
   test('an image dark only at its very center is rejected, because that row is always solid', () => {
-    expect(() => run(speck, 110)).toThrow('all white');
+    expect(() => run(speck, 110)).toThrow('too small');
   });
 
   test('black under half opacity on white is rejected: no pixel is dark, though a blend can be', () => {
     expect(() =>
       run((x, y) => (x >= 180 && x < 210 && y >= 119 && y < 121 ? [0, 0, 0, 127] : WHITE))
-    ).toThrow('all white');
+    ).toThrow('No visible pixel is darker');
   });
 
   test('white next to transparency has nothing dark at threshold 255', () => {
-    expect(() => run(whiteBesideClear, 255)).toThrow('all white');
+    expect(() => run(whiteBesideClear, 255)).toThrow('outside the circle');
   });
 
-  test('D9: luma uses the BT.709 weights of sRGB, so pure green (182.4) is light at 160', () => {
-    test.fail(true, 'D9: samplePixel uses BT.601 weights; green reads 149.7');
-    const mask = run((x) => (x < SIZE / 2 ? GREEN : BLACK), 160);
-    const row = rowAt(CENTER / 2);
-    expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
-    expect(mask.data[row]?.[colAt(0)]).toBe(true);
-  });
+  // Light at the whole number under its luma, dark at the next: no weight can be off by more than 1/255.
+  for (const { name, color, luma } of [
+    { name: 'green', color: GREEN, luma: 182.4 },
+    { name: 'red', color: RED, luma: 54.2 },
+    { name: 'blue', color: BLUE, luma: 18.4 },
+  ]) {
+    test(`D9: luma uses the BT.709 weights of sRGB: pure ${name} reads ${luma}`, () => {
+      expect(isDarkAt(Math.floor(luma), color)).toBe(false);
+      expect(isDarkAt(Math.ceil(luma), color)).toBe(true);
+    });
+  }
 });
 
 test.describe('Input checks', () => {
-  test('all-white image is rejected', () => {
-    expect(() => run(() => WHITE)).toThrow(/all white.*raising/);
-  });
+  for (const [name, value] of [['white', 255], ['gray equal to the threshold', 128]] as const) {
+    test(`an image with nothing but ${name} is rejected: no pixel is darker than the threshold`, () => {
+      expect(() => run((x, y) => (inBlock(x, y) ? [value, value, value, 255] : WHITE))).toThrow(
+        /No visible pixel is darker than the threshold.*raising/
+      );
+    });
+  }
 
   test('dark content outside the sampled disc counts as no dark content', () => {
     // A dark 10 x 10 corner sits about 162 px from the centre, outside the 119.5 px disc.
-    expect(() => run((x, y) => (x < 10 && y < 10 ? BLACK : WHITE))).toThrow(/all white/);
+    expect(() => run((x, y) => (x < 10 && y < 10 ? BLACK : WHITE))).toThrow('outside the circle');
   });
 
   test('all-black image is rejected', () => {
-    expect(() => run(() => BLACK)).toThrow(/all black.*lowering/);
+    expect(() => run(() => BLACK)).toThrow(/Every pixel is darker than the threshold.*lowering/);
   });
 
   test('a black disc that fills the sampled disc still makes a lamp: the pillars hold it', () => {

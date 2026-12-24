@@ -1,10 +1,13 @@
 import { processImage } from './lib/image-processor';
 import type { ProcessingParams, CutoutMask } from './lib/image-processor';
-import { exportSTL, downloadSTL, type GeometryParams, type StlFormat } from './lib/stl-generator';
+import {
+  downloadSTL,
+  explainNoOpenings,
+  exportSTL,
+  type GeometryParams,
+  type StlFormat,
+} from './lib/stl-generator';
 import { clamp } from './lib/utils';
-
-const TEA_LIGHT_DIAMETER = 38;
-const TEA_LIGHT_HEIGHT = 16;
 
 const getElement = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -30,11 +33,20 @@ const stlFormatInput = getElement<HTMLSelectElement>('stl-format');
 const angularValue = getElement<HTMLSpanElement>('angular-value');
 const thresholdValue = getElement<HTMLSpanElement>('threshold-value');
 
+const sizeInputs = [
+  domeDiameterInput,
+  domeHeightInput,
+  teaLightDiameterInput,
+  teaLightDepthInput,
+  wallThicknessInput,
+  wallHeightInput,
+];
+
 const state = {
   image: null as HTMLImageElement | null,
   mask: null as CutoutMask | null,
   cropSize: 0,
-  fileName: null as string | null,
+  file: null as File | null,
 };
 let processingTimeout: number | null = null;
 
@@ -81,19 +93,10 @@ const setDownloadVisible = (visible: boolean): void => {
   downloadBtn.classList.toggle('hidden', !visible);
 };
 
-const clampOrFallback = (value: number, min: number, max: number, fallback: number): number =>
-  Number.isFinite(value) ? clamp(value, min, max) : fallback;
-
-const readNumberInput = (
-  input: HTMLInputElement,
-  min: number,
-  max: number,
-  fallback: number
-): number => {
-  const value = clampOrFallback(input.valueAsNumber, min, max, fallback);
-  input.value = String(value);
-  return value;
-};
+const readNumberInput = (input: HTMLInputElement): number =>
+  Number.isFinite(input.valueAsNumber)
+    ? clamp(input.valueAsNumber, Number(input.min), Number(input.max))
+    : Number(input.defaultValue);
 
 const updateRangeLabels = (): void => {
   angularValue.textContent = `${angularResolutionInput.value} angles`;
@@ -104,7 +107,7 @@ const resetImageState = (): void => {
   state.image = null;
   state.mask = null;
   state.cropSize = 0;
-  state.fileName = null;
+  state.file = null;
   setDownloadVisible(false);
   if (processingTimeout !== null) {
     window.clearTimeout(processingTimeout);
@@ -126,23 +129,35 @@ const toStlFilename = (filename: string): string => {
 };
 
 const getProcessingParams = (): ProcessingParams => {
-  const angularResolution = readNumberInput(angularResolutionInput, 12, 180, 18);
-  const threshold = readNumberInput(thresholdInput, 0, 255, 128);
+  const angularResolution = readNumberInput(angularResolutionInput);
+  const threshold = readNumberInput(thresholdInput);
   updateRangeLabels();
   return { angularResolution, threshold };
 };
 
 const getGeometryParams = (): GeometryParams => ({
-  domeDiameter: readNumberInput(domeDiameterInput, 50, 200, 60),
-  domeHeight: readNumberInput(domeHeightInput, 20, 150, 20),
-  ledMountDiameter: readNumberInput(teaLightDiameterInput, 30, 45, TEA_LIGHT_DIAMETER),
-  ledMountHeight: readNumberInput(teaLightDepthInput, 10, 25, TEA_LIGHT_HEIGHT),
-  wallThickness: readNumberInput(wallThicknessInput, 0.5, 5, 1.6),
-  wallHeight: readNumberInput(wallHeightInput, 10, 120, 25),
-  pillarCount: readNumberInput(angularResolutionInput, 12, 180, 18),
+  domeDiameter: readNumberInput(domeDiameterInput),
+  domeHeight: readNumberInput(domeHeightInput),
+  ledMountDiameter: readNumberInput(teaLightDiameterInput),
+  ledMountHeight: readNumberInput(teaLightDepthInput),
+  wallThickness: readNumberInput(wallThicknessInput),
+  wallHeight: readNumberInput(wallHeightInput),
+  pillarCount: readNumberInput(angularResolutionInput),
 });
 
 const getStlFormat = (): StlFormat => (stlFormatInput.value === 'ascii' ? 'ascii' : 'binary');
+
+// Decides for the button and for the file. False means: no lamp to write.
+const offerDownload = (message: string): boolean => {
+  // After a slider moves, the mask is about to be made again, and is checked then.
+  if (!state.mask || processingTimeout !== null) {
+    return false;
+  }
+  const problem = explainNoOpenings(state.mask, getGeometryParams());
+  setDownloadVisible(problem === null);
+  setInfo(problem ?? message);
+  return problem === null;
+};
 
 const runProcessing = (successMessage: string): void => {
   if (!state.image) {
@@ -152,8 +167,7 @@ const runProcessing = (successMessage: string): void => {
   try {
     const params = getProcessingParams();
     state.mask = processImage(state.image, params);
-    setDownloadVisible(true);
-    setInfo(successMessage);
+    offerDownload(successMessage);
   } catch (error) {
     console.error('Error processing image:', error);
     state.mask = null;
@@ -197,6 +211,12 @@ angularResolutionInput.addEventListener('input', handleRangeInput);
 thresholdInput.addEventListener('input', handleRangeInput);
 updateRangeLabels();
 
+// Every edit sends `input`, also one that ends on the old number. This only reads: the number may be
+// half typed.
+for (const input of sizeInputs) {
+  input.addEventListener('input', () => offerDownload('Ready to download.'));
+}
+
 imageUpload.addEventListener('change', async (event) => {
   const file = (event.currentTarget as HTMLInputElement).files?.[0];
   if (!file) {
@@ -205,30 +225,40 @@ imageUpload.addEventListener('change', async (event) => {
 
   resetImageState();
   setInfo('Loading image...');
-  state.fileName = file.name;
+  state.file = file;
 
   try {
     const image = await loadImageFromFile(file);
     const squareCanvas = cropImageToSquare(image);
+    const squareImage = await loadImageFromCanvas(squareCanvas);
+    // A newer upload took over while this one was loading.
+    if (state.file !== file) {
+      return;
+    }
     state.cropSize = squareCanvas.width;
-    state.image = await loadImageFromCanvas(squareCanvas);
+    state.image = squareImage;
     processImageImmediately('Processing image...', 'Ready to download.');
   } catch (error) {
+    if (state.file !== file) {
+      return;
+    }
     console.error('Error preparing image:', error);
     setInfo('Could not read or crop the image. Please try another file.');
   }
 });
 
 downloadBtn.addEventListener('click', () => {
-  const params = getGeometryParams();
-  if (!state.mask) {
+  // The file gets the sizes the fields show.
+  for (const input of sizeInputs) {
+    input.value = String(readNumberInput(input));
+  }
+  if (!offerDownload('Ready to download.') || !state.mask) {
     return;
   }
   try {
-    const blob = exportSTL(state.mask, params, getStlFormat());
-    const stlFilename = state.fileName ? toStlFilename(state.fileName) : 'shadow-lamp.stl';
+    const blob = exportSTL(state.mask, getGeometryParams(), getStlFormat());
+    const stlFilename = state.file ? toStlFilename(state.file.name) : 'shadow-lamp.stl';
     downloadSTL(blob, stlFilename);
-    setInfo('Ready to download.');
   } catch (error) {
     console.error('Error building the STL:', error);
     setInfo(error instanceof Error ? error.message : 'Could not build the STL. Please try again.');

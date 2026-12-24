@@ -6,7 +6,8 @@ Browser-based shadow lamp STL generator.
 
 - Upload a silhouette image (PNG/JPEG/WebP).
 - Adjust parameters.
-- Download the STL (binary default, ASCII optional).
+- Download the STL (binary default, ASCII optional). Both hold the same mesh. The lamp starts 0.01 mm
+  from the origin on every axis; it isn't centered on it.
 
 ## Mapping
 
@@ -56,7 +57,11 @@ For detailed testing documentation, see [TESTING.md](./TESTING.md).
 
 - Dome diameter + height
 - Wall thickness + height
-- Angles + threshold
+- Angles + threshold: colors darker than the threshold are cut. Brightness is sRGB luma (BT.709
+  weights): pure green reads 182 of 255, red 54 and blue 18. Until December 2026 they read 150, 76
+  and 29. Greens now read lighter, and reds and blues darker, so a color image can need another
+  threshold for the same cut. The angles also set how many bars hold the lamp. When these would leave
+  no opening at all, the page says what to change instead of offering the file.
 - Tea light diameter + depth
 
 ## Printing

@@ -111,7 +111,24 @@ const normalizeAngle = (degrees: number): number => {
   return normalized < 0 ? normalized + 360 : normalized;
 };
 
-const formatEdgeLine = (edge: EdgeEntry, vertices: Map<string, Vector3>): string => {
+// The lamp's axis is the middle of its bounding box, wherever the file puts the lamp.
+const findAxis = (vertices: Map<string, Vector3>): { x: number; y: number } => {
+  const low = { x: Infinity, y: Infinity };
+  const high = { x: -Infinity, y: -Infinity };
+  for (const { x, y } of vertices.values()) {
+    low.x = Math.min(low.x, x);
+    low.y = Math.min(low.y, y);
+    high.x = Math.max(high.x, x);
+    high.y = Math.max(high.y, y);
+  }
+  return { x: (low.x + high.x) / 2, y: (low.y + high.y) / 2 };
+};
+
+const formatEdgeLine = (
+  edge: EdgeEntry,
+  vertices: Map<string, Vector3>,
+  axis: { x: number; y: number }
+): string => {
   const v1 = vertices.get(edge.a);
   const v2 = vertices.get(edge.b);
   if (!v1 || !v2) {
@@ -122,20 +139,17 @@ const formatEdgeLine = (edge: EdgeEntry, vertices: Map<string, Vector3>): string
     y: (v1.y + v2.y) / 2,
     z: (v1.z + v2.z) / 2,
   };
-  const r1 = Math.hypot(v1.x, v1.y);
-  const r2 = Math.hypot(v2.x, v2.y);
-  const rMid = Math.hypot(mid.x, mid.y);
-  const a1 = normalizeAngle((Math.atan2(v1.y, v1.x) * 180) / Math.PI);
-  const a2 = normalizeAngle((Math.atan2(v2.y, v2.x) * 180) / Math.PI);
-  const aMid = normalizeAngle((Math.atan2(mid.y, mid.x) * 180) / Math.PI);
+  const radiusOf = ({ x, y }: Vector3): number => Math.hypot(x - axis.x, y - axis.y);
+  const angleOf = ({ x, y }: Vector3): number =>
+    normalizeAngle((Math.atan2(y - axis.y, x - axis.x) * 180) / Math.PI);
   const zMin = Math.min(v1.z, v2.z);
   const zMax = Math.max(v1.z, v2.z);
   return [
     `count=${edge.count}`,
     `z=[${formatNumber(zMin)},${formatNumber(zMax)}]`,
-    `r=[${formatNumber(r1)},${formatNumber(r2)}]`,
-    `mid(z=${formatNumber(mid.z)} r=${formatNumber(rMid)} a=${formatNumber(aMid)})`,
-    `a=[${formatNumber(a1)},${formatNumber(a2)}]`,
+    `r=[${formatNumber(radiusOf(v1))},${formatNumber(radiusOf(v2))}]`,
+    `mid(z=${formatNumber(mid.z)} r=${formatNumber(radiusOf(mid))} a=${formatNumber(angleOf(mid))})`,
+    `a=[${formatNumber(angleOf(v1))},${formatNumber(angleOf(v2))}]`,
     `v1=(${formatNumber(v1.x)},${formatNumber(v1.y)},${formatNumber(v1.z)})`,
     `v2=(${formatNumber(v2.x)},${formatNumber(v2.y)},${formatNumber(v2.z)})`,
   ].join(' ');
@@ -169,12 +183,13 @@ try {
       const total = stats.badEdges.length;
       const limit = listLimit === 0 ? total : Math.min(listLimit, total);
       writeLine(`\n${label} bad edges (count != 2): showing ${limit} of ${total}`);
+      const axis = findAxis(stats.vertices);
       for (let i = 0; i < limit; i += 1) {
         const edge = stats.badEdges[i];
         if (!edge) {
           continue;
         }
-        writeLine(`${String(i + 1).padStart(4, ' ')} ${formatEdgeLine(edge, stats.vertices)}`);
+        writeLine(`${String(i + 1).padStart(4, ' ')} ${formatEdgeLine(edge, stats.vertices, axis)}`);
       }
     };
     printBadEdges(`File A (${basename(fileA)})`, statsA);

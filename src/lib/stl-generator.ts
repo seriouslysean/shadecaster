@@ -45,12 +45,12 @@ const normalizeZero = (value: number): number => {
   return Math.abs(value) < 1e-10 ? 0 : value;
 };
 
-const formatStlNumber = (value: number): string => {
-  if (!Number.isFinite(value) || Object.is(value, -0) || Math.abs(value) < 1e-10) {
-    return '0';
-  }
-  return value.toFixed(6).replace(/\.?0+$/, '');
-};
+// E form. Nine significant digits give back the same float32, so both formats hold the same mesh.
+const formatStlNumber = (value: number): string =>
+  Math.fround(value).toExponential(8).toUpperCase();
+
+const formatVector3 = ({ x, y, z }: Vector3): string =>
+  `${formatStlNumber(x)} ${formatStlNumber(y)} ${formatStlNumber(z)}`;
 
 const polarToCartesian = (radius: number, angle: number, z: number): Vector3 => ({
   x: normalizeZero(Math.cos(angle) * radius),
@@ -99,6 +99,72 @@ const validateGeometryParams = (params: GeometryParams): void => {
 const interpolateRadius = (from: number, to: number, progress: number): number =>
   to + (from - to) * Math.cos(progress * (Math.PI / 2));
 
+// Holes that touch only at a corner would leave an edge with four facets there, so the lower one gives
+// up its cell. The cell above that one is solid, so closing it makes no new corner with the row above,
+// and one pass from the top is enough.
+const separateTouchingHoles = (holes: boolean[][], columns: number): void => {
+  for (let row = 1; row < holes.length; row++) {
+    const above = holes[row - 1] ?? [];
+    const current = holes[row] ?? [];
+    for (let col = 0; col < columns; col++) {
+      const neighbors = [(col - 1 + columns) % columns, (col + 1) % columns];
+      const touches = neighbors.some((beside) => above[beside] && !current[beside]);
+      if (current[col] && !above[col] && touches) {
+        current[col] = false;
+      }
+    }
+  }
+};
+
+const findPillarColumns = (columns: number, params: GeometryParams): boolean[] => {
+  const epsilon = 1e-6;
+  const innerRadius = params.domeDiameter / 2 - params.wallThickness;
+  const angleStep = (2 * Math.PI) / columns;
+  const pillarCount = Math.max(3, Math.round(params.pillarCount));
+  const pillarStep = (2 * Math.PI) / pillarCount;
+  const minPillarWidth = params.wallThickness / Math.max(innerRadius, epsilon);
+  const targetPillarWidth = pillarStep * 0.25;
+  const pillarWidth = Math.min(pillarStep, Math.max(targetPillarWidth, minPillarWidth));
+  const pillarHalf = pillarWidth / 2;
+
+  const pillarColumns = Array.from({ length: columns }, () => false);
+  for (let col = 0; col < columns; col++) {
+    const angle = (col + 0.5) * angleStep;
+    const normalized = (angle + 2 * Math.PI) % (2 * Math.PI);
+    const pillarIndex = Math.round(normalized / pillarStep) % pillarCount;
+    const center = pillarIndex * pillarStep;
+    const delta = Math.abs(normalized - center);
+    const wrapped = Math.min(delta, 2 * Math.PI - delta);
+    pillarColumns[col] = wrapped <= pillarHalf + epsilon;
+  }
+  return pillarColumns;
+};
+
+// The cells that are really cut: dark in the mask, off the pillars and the two solid rows.
+const findHoles = (cutout: CutoutMask, params: GeometryParams): boolean[][] => {
+  const { data, columns, rows } = cutout;
+  const pillarColumns = findPillarColumns(columns, params);
+  const holes = Array.from({ length: rows }, (_row, row) =>
+    pillarColumns.map(
+      (isPillar, col) => row > 0 && row < rows - 1 && !isPillar && (data[row]?.[col] ?? false)
+    )
+  );
+  separateTouchingHoles(holes, columns);
+  return holes;
+};
+
+// Why the lamp would have no opening at all, or null when it has one. `exportSTL` doesn't ask: a solid
+// wall is a valid mesh.
+export const explainNoOpenings = (cutout: CutoutMask, params: GeometryParams): string | null => {
+  if (findPillarColumns(cutout.columns, params).every(Boolean)) {
+    return 'The bars that hold the lamp fill the whole wall, so there is nothing to cut. Use fewer angles, a thinner wall or a wider dome.';
+  }
+  if (!findHoles(cutout, params).some((row) => row.includes(true))) {
+    return 'The dark parts only land on the bars that hold the lamp, so there is nothing to cut. Try raising the threshold, or make the drawing larger.';
+  }
+  return null;
+};
+
 function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[] {
   if (cutout.columns < 3 || cutout.rows < 3) {
     throw new Error('Cutout mask resolution must be at least 3x3.');
@@ -129,31 +195,12 @@ function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[
   const openingRadius = pocketRadius;
   const domeShellThickness = wallThickness;
   const domeOuterTopRadius = openingRadius + domeShellThickness;
-  const epsilon = 1e-6;
 
   const columns = cutout.columns;
   const rows = cutout.rows;
   const angleStep = (2 * Math.PI) / columns;
-  const pillarCount = Math.max(3, Math.round(params.pillarCount));
-  const pillarStep = (2 * Math.PI) / pillarCount;
-  const minPillarWidth = wallThickness / Math.max(innerRadius, epsilon);
-  const targetPillarWidth = pillarStep * 0.25;
-  const pillarWidth = Math.min(pillarStep, Math.max(targetPillarWidth, minPillarWidth));
-  const pillarHalf = pillarWidth / 2;
-
-  const pillarColumns = Array.from({ length: columns }, () => false);
-  for (let col = 0; col < columns; col++) {
-    const angle = (col + 0.5) * angleStep;
-    const normalized = (angle + 2 * Math.PI) % (2 * Math.PI);
-    const pillarIndex = Math.round(normalized / pillarStep) % pillarCount;
-    const center = pillarIndex * pillarStep;
-    const delta = Math.abs(normalized - center);
-    const wrapped = Math.min(delta, 2 * Math.PI - delta);
-    pillarColumns[col] = wrapped <= pillarHalf + epsilon;
-  }
-
-  const isSolid = (row: number, col: number): boolean =>
-    row === 0 || row === rows - 1 || pillarColumns[col] || !(cutout.data[row]?.[col] ?? false);
+  const holes = findHoles(cutout, params);
+  const isSolid = (row: number, col: number): boolean => !(holes[row]?.[col] ?? false);
 
   const addRadialFace = (angle: number, zBottom: number, zTop: number, flip: boolean): void => {
     const outerBottom = polarToCartesian(outerRadius, angle, zBottom);
@@ -351,6 +398,36 @@ function calculateNormal(v1: Vector3, v2: Vector3, v3: Vector3): Vector3 {
   return normal;
 }
 
+// The 1989 STL spec asks for coordinates above zero, and the model stands on z = 0 around the z axis.
+// The margin is far thinner than a printed layer, so the base still prints on the bed if a slicer
+// keeps the height.
+const STL_MARGIN = 0.01;
+
+const findLowestCorner = (triangles: Triangle[]): Vector3 => {
+  const lowest = { x: Infinity, y: Infinity, z: Infinity };
+  for (const { vertices } of triangles) {
+    for (const { x, y, z } of vertices) {
+      lowest.x = Math.min(lowest.x, x);
+      lowest.y = Math.min(lowest.y, y);
+      lowest.z = Math.min(lowest.z, z);
+    }
+  }
+  return lowest;
+};
+
+// A facet as both formats write it: the normal, then the three vertices.
+const toFacet = (
+  { vertices: [v1, v2, v3] }: Triangle,
+  lowest: Vector3
+): [Vector3, Vector3, Vector3, Vector3] => {
+  const move = ({ x, y, z }: Vector3): Vector3 => ({
+    x: x - lowest.x + STL_MARGIN,
+    y: y - lowest.y + STL_MARGIN,
+    z: z - lowest.z + STL_MARGIN,
+  });
+  return [calculateNormal(v1, v2, v3), move(v1), move(v2), move(v3)];
+};
+
 function generateSTL(triangles: Triangle[]): ArrayBuffer {
   const triangleCount = triangles.length;
   const headerSize = 80;
@@ -371,12 +448,11 @@ function generateSTL(triangles: Triangle[]): ArrayBuffer {
   view.setUint32(80, triangleCount, true);
 
   let offset = 84;
-  for (const { vertices } of triangles) {
-    const [v1, v2, v3] = vertices;
-    offset = writeVector3(view, offset, calculateNormal(v1, v2, v3));
-    offset = writeVector3(view, offset, v1);
-    offset = writeVector3(view, offset, v2);
-    offset = writeVector3(view, offset, v3);
+  const lowest = findLowestCorner(triangles);
+  for (const triangle of triangles) {
+    for (const vector of toFacet(triangle, lowest)) {
+      offset = writeVector3(view, offset, vector);
+    }
     view.setUint16(offset, 0, true);
     offset += 2;
   }
@@ -384,31 +460,25 @@ function generateSTL(triangles: Triangle[]): ArrayBuffer {
   return buffer;
 }
 
-function generateAsciiSTL(triangles: Triangle[]): string {
-  const lines: string[] = ['solid shadecaster'];
+// Returned in parts: the largest masks need more text than one string can hold.
+function generateAsciiSTL(triangles: Triangle[]): string[] {
+  const parts: string[] = ['solid shadecaster\n'];
+  const lowest = findLowestCorner(triangles);
 
-  for (const { vertices } of triangles) {
-    const [v1, v2, v3] = vertices;
-    const normal = calculateNormal(v1, v2, v3);
-    lines.push(
-      `  facet normal ${formatStlNumber(normal.x)} ${formatStlNumber(normal.y)} ${formatStlNumber(normal.z)}`
-    );
-    lines.push('    outer loop');
-    lines.push(
-      `      vertex ${formatStlNumber(v1.x)} ${formatStlNumber(v1.y)} ${formatStlNumber(v1.z)}`
-    );
-    lines.push(
-      `      vertex ${formatStlNumber(v2.x)} ${formatStlNumber(v2.y)} ${formatStlNumber(v2.z)}`
-    );
-    lines.push(
-      `      vertex ${formatStlNumber(v3.x)} ${formatStlNumber(v3.y)} ${formatStlNumber(v3.z)}`
-    );
-    lines.push('    endloop');
-    lines.push('  endfacet');
+  for (const triangle of triangles) {
+    const [normal, v1, v2, v3] = toFacet(triangle, lowest);
+    parts.push(`  facet normal ${formatVector3(normal)}
+    outer loop
+      vertex ${formatVector3(v1)}
+      vertex ${formatVector3(v2)}
+      vertex ${formatVector3(v3)}
+    endloop
+  endfacet
+`);
   }
 
-  lines.push('endsolid shadecaster');
-  return `${lines.join('\n')}\n`;
+  parts.push('endsolid shadecaster\n');
+  return parts;
 }
 
 export function exportSTL(
@@ -419,8 +489,7 @@ export function exportSTL(
   validateGeometryParams(params);
   const triangles = generateGeometry(cutout, params);
   if (format === 'ascii') {
-    const stlText = generateAsciiSTL(triangles);
-    return new Blob([stlText], { type: 'application/sla' });
+    return new Blob(generateAsciiSTL(triangles), { type: 'application/sla' });
   }
   const stlBuffer = generateSTL(triangles);
   return new Blob([stlBuffer], { type: 'application/sla' });
