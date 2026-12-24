@@ -24,7 +24,7 @@ const solidMask = makeMask(12, 12, () => false);
 const holeMask = makeMask(96, 24, (row, col) => (col === 1 || col === 2) && row >= 3 && row <= 5);
 
 const maskOf = (cells: number[][]) =>
-  makeMask(96, 24, (row, col) => cells.some(([r, c]) => r === row && c === col));
+  makeMask(960, 175, (row, col) => cells.some(([r, c]) => r === row && c === col));
 
 // The same picture of nothing but loose cells and corners on every run.
 const noiseMask = () => {
@@ -77,7 +77,7 @@ test.describe('STL format (binary)', () => {
   for (const { name, cells, cut } of [
     { name: 'touch at a corner, lower one to the right', cells: [[5, 1], [4, 2]], cut: [[5, 1]] },
     { name: 'touch at a corner, lower one to the left', cells: [[5, 2], [4, 1]], cut: [[5, 2]] },
-    { name: 'touch at a corner across column 0', cells: [[5, 95], [4, 0]], cut: [[5, 95]] },
+    { name: 'touch at a corner across column 0', cells: [[5, 959], [4, 0]], cut: [[5, 959]] },
     { name: 'share their sides', cells: [[5, 1], [4, 1], [4, 2]], cut: [[5, 1], [4, 1], [4, 2]] },
   ]) {
     test(`D11: hole cells that ${name}: two facets per edge, ${cut.length} of ${cells.length} cut`, async () => {
@@ -141,8 +141,13 @@ test.describe('Tea light', () => {
     test(`O7: the pocket is 2 mm wider than a tea light of ${diameter} mm, and 4 mm less deep than ${depth} mm`, async () => {
       const inPocket = (await facetsOf(solidMask, teaLight))
         .flatMap((f) => f.vertices)
-        .filter((v) => v[2] > LEDGE_HEIGHT + 0.1);
-      expect(2 * Math.min(...inPocket.map(radius))).toBeCloseTo(diameter + 2, 2);
+        .filter((v) => v[2] > LEDGE_HEIGHT - 0.01);
+      const onLedge = inPocket.filter((v) => v[2] < LEDGE_HEIGHT + 0.01).map(radius);
+      const above = inPocket.filter((v) => v[2] > LEDGE_HEIGHT + 0.01).map(radius);
+      // The ledge is 2.5 mm wide, all of it inside the pocket.
+      expect(2 * Math.min(...onLedge) + 5).toBeCloseTo(diameter + 2, 2);
+      expect(2 * Math.max(...onLedge)).toBeCloseTo(diameter + 2, 2);
+      expect(2 * Math.min(...above)).toBeCloseTo(diameter + 2, 2);
       expect(Math.max(...inPocket.map((v) => v[2]))).toBeCloseTo(LEDGE_HEIGHT + depth - 4, 2);
     });
   }

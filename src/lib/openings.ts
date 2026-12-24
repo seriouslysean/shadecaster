@@ -1,18 +1,24 @@
 import type { CutoutMask } from './image-processor';
 import { cutHeight, rowRadius, wallRadius } from './lamp-shape';
 
-const BAR_WIDTH = 1.2; // mm, three lines of a 0.4 mm nozzle
+const LINE = 0.42; // mm, one printed line
+const LAYER = 0.2; // mm
+
+// The smallest part of the wall: two lines by two layers.
+const MIN_WIDTH = 2 * LINE;
+const MIN_HEIGHT = 2 * LAYER;
+
+// mm that the end of a part may stick out past what is under it. Bambu Studio counts 3 mm as a cantilever.
+const MAX_REACH = 1;
+// mm on the table that an edge may move to save a bar: about the smallest detail the light can show.
+const MAX_LOSS = 1.5;
+
+const BAR_WIDTH = 1.2; // mm
+// How far a bar may go sideways per mm of height. With the lean of the wall it stays under 45 degrees.
+const BAR_LEAN = 0.25;
 const MAX_OPENING = 12; // mm around the wall, what the print has to bridge
 // Around the lamp. Where the wall is widest, 32 bars leave 11.3 mm between them.
 const BAR_PLACES = 32;
-// mm2: a loose part smaller than a bar is wide is cut away instead of held.
-const MIN_PART = BAR_WIDTH ** 2;
-// mm of height: a part that starts in mid-air and joins the wall within two printed layers holds.
-const MAX_DIP = 0.4;
-// mm of height that a bar runs on beside a part that is narrower than the bar.
-const BAR_OVERLAP = 1.5;
-// How far a bar may go sideways per mm of height. With the lean of the wall it stays under 45 degrees.
-const BAR_LEAN = 0.25;
 
 // The openings while bars are added. Row 0 is the lowest, so rows run in the order they are printed.
 interface Wall {
@@ -31,19 +37,19 @@ const wrap = (col: number, columns: number): number => ((col % columns) + column
 const isHole = ({ holes, columns }: Wall, row: number, col: number): boolean =>
   holes[row]?.[wrap(col, columns)] ?? false;
 
+const toCells = (mm: number, cell: number): number => Math.max(1, Math.round(mm / cell));
+
 // The columns of a bar in one row. `middle` is an angle in columns.
 const barColumns = (wall: Wall, row: number, middle: number): number[] => {
-  const width = Math.max(1, Math.round(BAR_WIDTH / cellWidth(wall, row)));
+  const width = toCells(BAR_WIDTH, cellWidth(wall, row));
   const first = Math.round(middle - width / 2);
   return Array.from({ length: width }, (_col, i) => wrap(first + i, wall.columns));
 };
 
-const addBar = (wall: Wall, fromRow: number, toRow: number, middle: number): void => {
-  for (let row = fromRow; row < toRow; row++) {
-    const cells = wall.holes[row];
-    if (cells) {
-      for (const col of barColumns(wall, row, middle)) cells[col] = false;
-    }
+const addBar = (wall: Wall, row: number, middle: number): void => {
+  const cells = wall.holes[row];
+  if (cells) {
+    for (const col of barColumns(wall, row, middle)) cells[col] = false;
   }
 };
 
@@ -95,70 +101,59 @@ const barWideOpenings = (wall: Wall): void => {
         needed ||= crosses(tooWide, row);
         continue;
       }
-      if (needed) addBar(wall, start, row, middle);
+      if (needed) {
+        for (let r = start; r < row; r++) addBar(wall, r, middle);
+      }
       start = row + 1;
       needed = false;
     }
   }
 };
 
-// The solid cells from `row` up to `top` mm that hang together with a run in that row. Cells that meet at
-// a corner count as joined: `separateTouchingHoles` closes the cell under that corner.
-const joinedCells = function* (
-  wall: Wall,
-  row: number,
-  { first, length }: Run,
-  top: number
-): Generator<[row: number, col: number]> {
-  const seen = new Set<number>();
-  const open: [number, number][] = [];
-  const visit = (r: number, c: number): void => {
-    const col = wrap(c, wall.columns);
-    const key = r * wall.columns + col;
-    if (r < row || r >= wall.rows || heightAt(wall, r) > top || isHole(wall, r, col)) return;
-    if (!seen.has(key)) {
-      seen.add(key);
-      open.push([r, col]);
-    }
-  };
-  for (let i = 0; i < length; i++) visit(row, first + i);
-  for (let cell = open.pop(); cell; cell = open.pop()) {
-    yield cell;
-    for (const r of [cell[0] - 1, cell[0], cell[0] + 1]) {
-      for (const col of [cell[1] - 1, cell[1], cell[1] + 1]) visit(r, col);
+// Cuts every solid cell that no piece of the smallest size covers.
+const cutThinParts = (wall: Wall): void => {
+  const { holes, columns, rows } = wall;
+  const isKept = holes.map((cells) => cells.map(() => false));
+  for (let row = 0; row < rows; row++) {
+    const width = toCells(MIN_WIDTH, cellWidth(wall, row));
+    const height = toCells(MIN_HEIGHT, heightAt(wall, row + 1) - heightAt(wall, row));
+    const piece = Array.from({ length: height * width }, (_cell, i) => ({
+      up: Math.floor(i / width),
+      along: i % width,
+    }));
+    for (let col = 0; col < columns; col++) {
+      if (piece.some(({ up, along }) => isHole(wall, row + up, col + along))) continue;
+      for (const { up, along } of piece) (isKept[row + up] ?? [])[wrap(col + along, columns)] = true;
     }
   }
+  wall.holes = isKept.map((cells) => cells.map((kept) => !kept));
 };
 
-const isOnWall = (wall: Wall, row: number, col: number): boolean =>
-  [col - 1, col, col + 1].some((below) => !isHole(wall, row - 1, below));
-
-// Whether a solid run rests on the wall below it, by itself or through what it joins within MAX_DIP.
-const restsOnWall = (wall: Wall, row: number, run: Run): boolean => {
-  for (const [r, col] of joinedCells(wall, row, run, heightAt(wall, row) + MAX_DIP)) {
-    if (r === row && isOnWall(wall, row, col)) return true;
+// Cuts what the print can't hold in one row: the ends of a run that stick out too far past what is
+// under it, or all of a run with nothing under it. Between two places where it rests, a run is a bridge.
+const cutUnheld = (wall: Wall, row: number): void => {
+  const cells = wall.holes[row] ?? [];
+  const cell = cellWidth(wall, row);
+  const reach = Math.floor(MAX_REACH / cell);
+  for (const { first, length } of findRuns(cells, false)) {
+    // All around the lamp it has no ends, and the opening under it gets bars for its width.
+    if (length === wall.columns) continue;
+    const isResting = Array.from({ length }, (_col, i) => !isHole(wall, row - 1, first + i));
+    const rests = findRuns([false, ...isResting], true)
+      .filter((rest) => rest.length >= toCells(LINE, cell))
+      .map((rest) => ({ start: rest.first - 1, end: rest.first - 1 + rest.length }));
+    const start = (rests.at(0)?.start ?? Infinity) - reach;
+    const end = (rests.at(-1)?.end ?? 0) + reach;
+    for (let i = 0; i < length; i++) {
+      if (i < start || i >= end) cells[wrap(first + i, wall.columns)] = true;
+    }
   }
-  return false;
 };
 
-// Cuts the part that begins with this run away if it is a speck. A part that goes on below the run is
-// already held, and one that reaches the top hangs on the rim.
-const cutSpeck = (wall: Wall, row: number, run: Run): boolean => {
-  const part: [number, number][] = [];
-  let area = 0;
-  for (const [r, col] of joinedCells(wall, row, run, Infinity)) {
-    part.push([r, col]);
-    area += cellWidth(wall, r) * (heightAt(wall, r + 1) - heightAt(wall, r));
-    const isHeld = r === wall.rows - 1 || (r === row && isOnWall(wall, row, col));
-    if (area > MIN_PART || isHeld) return false;
-  }
-  for (const [r, col] of part) (wall.holes[r] ?? [])[col] = true;
-  return true;
-};
-
-// The nearest solid cell below that a bar from (row, col) can stand on.
+// The nearest solid cell that a bar under (row, col) can stand on.
 const findFooting = (wall: Wall, row: number, col: number): { row: number; col: number } => {
-  for (let below = row - 1; below >= 0; below--) {
+  // The row right under it gets the bar, also where a cell there is solid: that was too narrow.
+  for (let below = row - 2; below >= 0; below--) {
     const reach =
       (BAR_LEAN * (heightAt(wall, row) - heightAt(wall, below))) / cellWidth(wall, below);
     for (let aside = 0; aside <= reach; aside++) {
@@ -169,36 +164,40 @@ const findFooting = (wall: Wall, row: number, col: number): { row: number; col: 
   return { row: -1, col };
 };
 
-const isNarrowerThanBar = (wall: Wall, row: number, col: number): boolean => {
-  const width = Math.round(BAR_WIDTH / cellWidth(wall, row));
-  let solid = 0;
-  for (const side of [-1, 1]) {
-    for (let i = side < 0 ? 0 : 1; i < width && !isHole(wall, row, col + side * i); i++) solid += 1;
-  }
-  return solid < width;
-};
-
-// A bar from the wall below to every part that would start in mid-air. The rows under it are finished
-// by then, so in the end every part stands on the foot.
-const barFloatingParts = (wall: Wall): void => {
-  for (let row = 1; row < wall.rows; row++) {
-    for (const run of findRuns(wall.holes[row] ?? [], false)) {
-      if (restsOnWall(wall, row, run) || cutSpeck(wall, row, run)) {
-        continue;
-      }
-      const col = run.first + Math.floor(run.length / 2);
-      const footing = findFooting(wall, row, col);
-      const bottom = heightAt(wall, footing.row);
-      const height = heightAt(wall, row);
-      for (let r = footing.row + 1; r < row; r++) {
-        const share = (heightAt(wall, r) - bottom) / (height - bottom);
-        addBar(wall, r, r + 1, footing.col + share * (col - footing.col) + 0.5);
-      }
-      for (let r = row; r < wall.rows && heightAt(wall, r) < height + BAR_OVERLAP; r++) {
-        if (!isNarrowerThanBar(wall, r, col)) break;
-        addBar(wall, r, r + 1, col + 0.5);
-      }
+// Row by row in the order they are printed, so what a part rests on is held already. What isn't held
+// is cut: an edge that rises gently then starts a little higher, where it reaches across. A column that
+// would lose too much gets a bar under the lowest cell it lost, and the rows from the bar's foot up are done
+// again. Each bar fills the row under that cell, where less than a line was solid, so this ends.
+const holdUp = (wall: Wall): void => {
+  const { columns, rows } = wall;
+  const uncut: Wall = { ...wall, holes: wall.holes.map((cells) => [...cells]) };
+  const maxLoss = toCells(MAX_LOSS, rowRadius(1, rows) - rowRadius(0, rows));
+  const isLost = (row: number, col: number): boolean =>
+    isHole(wall, row, col) && !isHole(uncut, row, col);
+  for (let row = 1; row < rows; row++) {
+    wall.holes[row] = [...(uncut.holes[row] ?? [])];
+    cutUnheld(wall, row);
+    const losesTooMuch = Array.from({ length: columns }, (_cell, col) => {
+      let lost = 0;
+      while (lost <= maxLoss && row - lost >= 0 && isLost(row - lost, col)) lost += 1;
+      return lost > maxLoss;
+    });
+    if (!losesTooMuch.includes(true)) {
+      continue;
     }
+    const { first, length } = findRuns(losesTooMuch, true)[0] ?? { first: 0, length: 1 };
+    const col = first + Math.floor(length / 2);
+    let top = row;
+    while (isLost(top - 1, col)) top -= 1;
+    const footing = findFooting(wall, top, col);
+    const bottom = heightAt(wall, footing.row);
+    const lean = (col - footing.col) / (heightAt(wall, top) - bottom);
+    for (let r = footing.row + 1; r < top; r++) {
+      const middle = footing.col + 0.5 + lean * (heightAt(wall, r) - bottom);
+      addBar(uncut, r, middle);
+      addBar(wall, r, middle);
+    }
+    row = Math.max(0, footing.row);
   }
 };
 
@@ -219,12 +218,13 @@ const separateTouchingHoles = (wall: Wall): void => {
   }
 };
 
-// The cells that are really cut: dark in the mask and not needed to hold the lamp together, or in a
-// speck that is too small to hold.
+// The cells that are really cut: the dark ones, but for the bars, and what is too small or too little
+// held to print.
 export const findHoles = ({ data, columns, rows }: CutoutMask): boolean[][] => {
   const wall: Wall = { holes: data.map((cells) => [...cells]), columns, rows };
-  // First, because these short bars split openings, so fewer are too wide.
-  barFloatingParts(wall);
+  cutThinParts(wall);
+  holdUp(wall);
+  // After the others, because those split openings, so fewer are too wide.
   barWideOpenings(wall);
   separateTouchingHoles(wall);
   return wall.holes;

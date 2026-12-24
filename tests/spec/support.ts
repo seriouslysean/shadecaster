@@ -122,6 +122,77 @@ export const countPieces = (facets: Facet[]): number => {
   return [...parent.keys()].filter((key) => find(key) === key).length;
 };
 
+const ANGLES = 1920; // two to a column of the mask, never on the line between two columns
+const LAYER = 0.2;
+
+// Neighboring angles in one layer that all have material, or all have none.
+const stretches = (layer: boolean[], solid: boolean): { first: number; length: number }[] => {
+  const start = layer.indexOf(!solid);
+  if (start < 0) return [{ first: 0, length: layer.length }];
+  const found: { first: number; length: number }[] = [];
+  for (let i = 1, length = 0; i <= layer.length; i += 1) {
+    if (layer[(start + i) % layer.length] === solid) length += 1;
+    else if (length > 0) {
+      found.push({ first: start + i - length, length });
+      length = 0;
+    }
+  }
+  return found;
+};
+
+// The part of the lamp under its widest point as a printer lays it down: per layer, at which angles the
+// file has material. A level plane through a closed mesh meets a facet wherever there is some.
+const printedLayers = (facets: Facet[]): boolean[][] => {
+  const layers = Array.from({ length: 204 }, () => Array.from({ length: ANGLES }, () => false));
+  for (const { vertices } of facets) {
+    const heights = vertices.map((v) => v[2]);
+    const from = Math.max(0, Math.ceil(Math.min(...heights) / LAYER - 0.5));
+    const to = Math.min(layers.length - 1, Math.floor(Math.max(...heights) / LAYER - 0.5));
+    for (let n = from; n <= to; n += 1) {
+      const z = (n + 0.5) * LAYER;
+      const angles = vertices.flatMap((a, i) => {
+        const b = vertices[(i + 1) % 3] ?? a;
+        if (a[2] > z === b[2] > z) return [];
+        const share = (z - a[2]) / (b[2] - a[2]);
+        const angle = Math.atan2(a[1] + share * (b[1] - a[1]), a[0] + share * (b[0] - a[0]));
+        return [((angle / (2 * Math.PI) + 1) % 1) * ANGLES];
+      });
+      const [low, high] = [Math.min(...angles), Math.max(...angles)];
+      const [first, last] = high - low > ANGLES / 2 ? [high, low + ANGLES] : [low, high];
+      for (let i = Math.ceil(first - 0.5); i < last - 0.5; i += 1) {
+        (layers[n] ?? [])[i % ANGLES] = true;
+      }
+    }
+  }
+  return layers;
+};
+
+// What a printer without supports can't make of the lamp, by the limits in docs/MATH-SPEC.md, "The
+// lamp". Sizes in mm around the middle of the wall, with half a mm for the cells of the mask.
+export const printFaults = (facets: Facet[]): string[] => {
+  const layers = printedLayers(facets);
+  const faults = new Set<string>();
+  for (const [n, layer] of layers.entries()) {
+    const z = (n + 0.5) * LAYER;
+    const mm = (2 * Math.PI * (30 + 0.85 * z)) / ANGLES;
+    for (const { length } of stretches(layer, false)) {
+      if (length * mm > 12.5) faults.add('an opening wider than 12 mm');
+    }
+    for (const { first, length } of stretches(layer, true)) {
+      if (length * mm < 0.6) faults.add('a part thinner than two lines');
+      if (n === 0 || length === ANGLES) continue;
+      const rests = Array.from({ length }, (_angle, i) => i).filter(
+        (i) => layers[n - 1]?.[(first + i) % ANGLES]
+      );
+      const [from, to] = [rests.at(0), rests.at(-1)];
+      if (from === undefined || to === undefined) faults.add('a part that starts in mid-air');
+      // Bambu Studio's limit for a cantilever.
+      else if (Math.max(from, length - 1 - to) * mm > 3) faults.add('a shelf held at one end');
+    }
+  }
+  return [...faults];
+};
+
 // Every number of an ASCII STL, facet by facet: the normal, then the three vertices.
 export const asciiNumbers = (text: string): string[] =>
   [...text.matchAll(/^\s*(?:facet normal|vertex) (\S+) (\S+) (\S+)$/gm)].flatMap((m) => m.slice(1));

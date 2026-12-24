@@ -3,8 +3,8 @@
 Browser-based shadow lamp STL generator: a lamp for an LED tea light that throws a picture on the table
 around it.
 
-**LED tea lights only, never a wax candle.** The lamp is plastic and close to the light, and PLA goes soft
-at 55 °C.
+**LED tea lights only, never a wax candle.** The lamp is plastic and close to the light, and PLA can go
+soft from about 55 °C.
 
 ## Use
 
@@ -75,9 +75,10 @@ For detailed testing documentation, see [TESTING.md](./TESTING.md).
 - Tea light diameter + depth: of the body, without the flame. The pocket is 2 mm wider, and 4 mm of the
   body stands out of it.
 
-The rest of the lamp is fixed: 131 mm wide, and 104 mm high with the default tea light. Bars of 1.2 mm go
-where an opening is wider than 12 mm and under parts that would start in mid-air. Loose specks under
-1.5 mm2 are cut away.
+The rest of the lamp is fixed: 131 mm wide, and 104 mm high with the default tea light. Bars, about
+1.2 mm wide, go where an opening is wider than 12 mm and under parts that would start in mid-air. Parts of
+the picture too thin to print, under two printed lines, are cut away. A gently rising edge may move by up
+to 1.5 mm on the table to save a bar.
 
 ## Printing
 

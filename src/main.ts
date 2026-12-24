@@ -210,6 +210,7 @@ downloadBtn.addEventListener('click', () => {
     const blob = exportSTL(state.mask, getTeaLight(), getStlFormat());
     const stlFilename = state.file ? toStlFilename(state.file.name) : 'shadow-lamp.stl';
     downloadSTL(blob, stlFilename);
+    setInfo('Ready to download.');
   } catch (error) {
     console.error('Error building the STL:', error);
     setInfo(error instanceof Error ? error.message : 'Could not build the STL. Please try again.');

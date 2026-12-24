@@ -9,6 +9,7 @@ const CENTER = (SIZE - 1) / 2;
 const WHITE: Rgba = [255, 255, 255, 255];
 const BLACK: Rgba = [0, 0, 0, 255];
 const CLEAR: Rgba = [0, 0, 0, 0];
+const HALF_CLEAR: Rgba = [0, 0, 0, 130];
 const GREEN: Rgba = [0, 255, 0, 255];
 const RED: Rgba = [255, 0, 0, 255];
 const BLUE: Rgba = [0, 0, 255, 255];
@@ -49,12 +50,14 @@ test.describe('Polar sampling', () => {
     });
   }
 
-  for (const { name, pixel, share } of [
-    { name: 'black dots on white cut nothing', pixel: (x: number, y: number) => (isDot(x, y) ? BLACK : WHITE), share: 0 },
-    { name: 'white dots on black cut everything', pixel: (x: number, y: number) => (isDot(x, y) ? WHITE : BLACK), share: 1 },
+  for (const { name, pixel, share, threshold } of [
+    { name: 'black dots on white cut nothing', pixel: (x: number, y: number) => (isDot(x, y) ? BLACK : WHITE), share: 0, threshold: 128 },
+    { name: 'white dots on black cut everything', pixel: (x: number, y: number) => (isDot(x, y) ? WHITE : BLACK), share: 1, threshold: 128 },
+    // Black at half opacity counts for half, so the average is well above 100. Counted in full it isn't.
+    { name: 'half-clear black lines on white cut nothing', pixel: (x: number) => (x % 2 ? HALF_CLEAR : WHITE), share: 0, threshold: 100 },
   ]) {
     test(`a cell is the average of the picture over it: ${name}`, () => {
-      const { data, columns, rows } = run(pixel);
+      const { data, columns, rows } = run(pixel, threshold);
       const outerHalf = data.slice(rows / 2);
       expect(countDark(outerHalf) / (outerHalf.length * columns)).toBe(share);
     });

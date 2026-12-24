@@ -100,7 +100,7 @@ test.describe('Shadow Lamp Generator', () => {
     await expect(page.locator('#threshold-value')).toContainText('200');
   });
 
-  test('leaves a size as it is typed, limits it on Download, and writes the lamp with it', async ({ page }) => {
+  test('leaves a size as it is typed, limits it on Download, and writes the lamp with it, also after a failure', async ({ page }) => {
     await page.goto('./');
     const depth = page.locator('#tea-light-depth');
     await depth.fill('99');
@@ -109,10 +109,21 @@ test.describe('Shadow Lamp Generator', () => {
     await expect(page.locator('#info-text')).toHaveText('Ready to download.');
     await expect(depth).toHaveValue('99');
 
+    await page.evaluate(() => {
+      const { createObjectURL } = URL;
+      URL.createObjectURL = () => {
+        URL.createObjectURL = createObjectURL;
+        throw new Error('No room for the file.');
+      };
+    });
+    await page.locator('#download-btn').click();
+    await expect(page.locator('#info-text')).toHaveText('No room for the file.');
+
     const download = page.waitForEvent('download');
     await page.locator('#download-btn').click();
     await expect(depth).toHaveValue('25');
     expect((await download).suggestedFilename()).toBe('square.stl');
+    await expect(page.locator('#info-text')).toHaveText('Ready to download.');
 
     // The ledge is at 92 mm, and 4 mm of the tea light stands out.
     const file = await readFile(await (await download).path());

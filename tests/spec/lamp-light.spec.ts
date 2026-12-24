@@ -6,7 +6,6 @@ import { findHoles } from '../../src/lib/openings';
 import { exportSTL } from '../../src/lib/stl-generator';
 import {
   DARK_RADIUS,
-  LIGHT_HEIGHT,
   NO_IMAGE,
   PICTURE_RADIUS,
   TEA_LIGHT,
@@ -15,6 +14,7 @@ import {
   isLit,
   makeMask,
   parseBinaryStl,
+  printFaults,
   withCanvasPixels,
   type Facet,
 } from './support';
@@ -89,59 +89,60 @@ const maskOf = (shape: Shape) =>
     return shape(radius * Math.cos(angle), radius * Math.sin(angle));
   });
 
-// The widest opening left in any row, in mm around the middle of the wall.
-const widestOpening = (holes: boolean[][]): number =>
-  Math.max(
-    ...holes.map((cells, row) => {
-      const lands = DARK_RADIUS + ((PICTURE_RADIUS - DARK_RADIUS) * (row + 0.5)) / holes.length;
-      const wall = 30 + (0.85 * (lands - 30)) / (0.85 + lands / LIGHT_HEIGHT);
-      const longest = Math.max(
-        ...[...cells, ...cells].map(Number).join('').split('0').map((run) => run.length)
-      );
-      return (longest * 2 * Math.PI * wall) / cells.length;
-    })
+// An opening of 30 columns, 9 to 11 mm, so that its width needs no bar; `isLeft` is what stays in it.
+const opening = (rows: [from: number, to: number], isLeft: (row: number, col: number) => boolean) =>
+  makeMask(
+    960,
+    175,
+    (row, col) => row >= rows[0] && row <= rows[1] && col >= 10 && col < 40 && !isLeft(row, col)
   );
 
-test.describe('Bars', () => {
-  for (const { name, shape, under, beside } of [
-    {
-      name: 'a loose part',
-      shape: (x: number, y: number) => Math.abs(Math.hypot(x, y - 76) - 6) < 2,
-      under: [0.1, 70],
-      beside: [[0.1, 82], [6, 76], [-6, 76]],
-    },
+test.describe('Prints without supports', () => {
+  for (const { name, mask } of [
+    { name: 'a loose part', mask: maskOf((x, y) => Math.abs(Math.hypot(x, y - 76) - 6) < 2) },
     {
       name: 'a part that hangs down into an opening',
-      shape: (x: number, y: number) =>
-        Math.abs(x) < 5 && y > 60 && y < 80 && !(Math.abs(x) < 1.5 && y > 70),
-      under: [0.1, 65],
-      beside: [[3.3, 65], [-3.3, 65], [3.3, 75]],
+      mask: maskOf((x, y) => Math.abs(x) < 5 && y > 60 && y < 80 && !(Math.abs(x) < 1.5 && y > 70)),
     },
+    {
+      name: 'a part that begins one printed layer under the wall it joins',
+      mask: opening([89, 116], (row, col) => row >= 115 && col >= 18 && col <= 30),
+    },
+    {
+      name: 'a shelf that ends just before the other side',
+      mask: opening([80, 120], (row, col) => row >= 100 && row < 110 && col < 36),
+    },
+    {
+      name: 'a disc with 24 spokes of a quarter mm, its only links to the rest',
+      mask: makeMask(960, 175, (row, col) => row < 45 && col % 40 !== 0),
+    },
+    {
+      name: 'an opening of 13 mm',
+      mask: makeMask(960, 175, (row, col) => row >= 100 && row < 120 && col < 37),
+    },
+    { name: 'a picture that is dark all over', mask: maskOf(() => true) },
   ]) {
-    test(`O4: ${name} stands on a bar, and only that`, async () => {
-      const facets = await facetsOf(maskOf(shape));
+    test(`O4: ${name}`, async () => {
+      const facets = await facetsOf(mask);
+      expect(printFaults(facets)).toEqual([]);
       expect(countPieces(facets)).toBe(1);
-      expect(isLit(facets, under[0] ?? 0, under[1] ?? 0)).toBe(false);
-      for (const [x = 0, y = 0] of beside) expect(isLit(facets, x, y)).toBe(true);
     });
   }
 
-  test('O4: no opening stays wider than 12 mm, however dark the picture', () => {
-    const widest = widestOpening(findHoles(maskOf(() => true)));
-    expect(widest).toBeGreaterThan(8);
-    expect(widest).toBeLessThanOrEqual(12);
+  test('O4: a loose part stays, and its bar covers no more of the picture than its own width', async () => {
+    const facets = await facetsOf(maskOf((x, y) => Math.abs(Math.hypot(x, y - 76) - 6) < 2));
+    for (const y of [70, 73, 79]) expect(isLit(facets, 0.1, y)).toBe(false);
+    for (const [x, y] of [[2, 70.4], [-2, 70.4], [6, 76], [-6, 76], [0.1, 82]] as const) {
+      expect(isLit(facets, x, y)).toBe(true);
+    }
   });
 
-  test('O4: an opening of just under 12 mm gets no bar', () => {
-    const mask = makeMask(960, 175, (row, col) => row >= 100 && row < 120 && col < 31);
-    expect(widestOpening(mask.data)).toBeGreaterThan(11);
-    expect(findHoles(mask)).toEqual(mask.data);
-  });
-
-  test('O4: a speck of dust in an opening is cut away, not held by a bar', () => {
+  // 31 columns are 11.2 mm at the top of this opening.
+  test('O4: an opening of just under 12 mm gets no bar, and dust in it is cut away', () => {
     const clean = makeMask(960, 175, (row, col) => row >= 100 && row < 120 && col < 31);
     const dusty = { ...clean, data: clean.data.map((cells) => [...cells]) };
     (dusty.data[110] ?? [])[15] = false;
+    expect(findHoles(clean)).toEqual(clean.data);
     expect(findHoles(dusty)).toEqual(clean.data);
   });
 });

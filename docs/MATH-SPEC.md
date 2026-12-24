@@ -23,13 +23,15 @@ spec: it fails until the math is fixed, and the fix drops the marker.
 | DT | Divergence theorem: the volume of a closed, outward-oriented triangle mesh is the sum of signed tetrahedra (a, b, c, origin), det[a b c] / 6 |
 | ST | Similar triangles: a straight ray from a point on the axis at height h, through a point at distance R and height z, meets the plane z = 0 at distance R h / (h - z) |
 | TL | LED tea lights: 38 mm wide and 38 mm high with the flame, [Major Brushes data sheet](https://static.rapidonline.com/pdf/22-0366_v1.pdf); 39 mm wide, [IKEA SKATGÅS](https://www.ikea.com/de/en/p/skatgas-led-tealight-white-90620109). Flame 8.5 to 10.7 mm wide and 18 to 23 mm high, measured on photos; no maker gives it |
-| PLA | Prusa Polymers, [Prusament PLA data sheet](https://cdn.shopify.com/s/files/1/1745/6181/files/PRUSA_PLA_TechSheet_ENG.pdf): heat deflection temperature 55 °C at 0.45 MPa (ISO 75) |
+| PLA | Prusa Polymers, [Prusament PLA data sheet](https://cdn.shopify.com/s/files/1/1745/6181/files/PRUSA_PLA_TechSheet_ENG.pdf): heat deflection temperature 55 °C at 0.45 MPa (ISO 75). One brand under one load, so a guide, not a limit for all PLA |
+| BS | Bambu Studio, [`TreeSupport.cpp`](https://github.com/bambulab/BambuStudio/blob/9d78c04efd9d0bb9354c1b7ee547a291c5d9f50e/src/libslic3r/Support/TreeSupport.cpp), `detect_overhangs`: a part with nothing under it is a "floating region"; one that sticks out more than 3 mm past the layer under it is a cantilever |
 
 ## The lamp
 
 The lamp stands on the table around an LED tea light that lies face down on a ledge at the top. The wall
 under it leans out and holds the picture as openings; above its widest point the lamp narrows again
-toward the tea light. LED only: the wall is 1 to 10 cm from the light, and PLA goes soft at 55 °C [PLA].
+toward the tea light. LED only: the wall is 1 to 10 cm from the light, and PLA can
+go soft from about 55 °C [PLA].
 
 Sizes in mm, around the z axis, with the table at z = 0. They are app rules, chosen for a light about
 9 mm wide [TL]: a wall far from the light and close to the table keeps the picture sharp.
@@ -40,7 +42,7 @@ Sizes in mm, around the z axis, with the table at z = 0. They are app rules, cho
 | Foot, R: from the axis to the middle of the wall | 30 | `FOOT_RADIUS` |
 | Lean of the wall, k: outward per mm of height | 0.85, which is 40 degrees | `LEAN` |
 | Radius of the picture on the table | 120 | `PICTURE_RADIUS` |
-| Wall | 1.2, square to the surface | `WALL_THICKNESS` |
+| Wall | 1.2, square to the surface; over the widest point nominal, from 1.1 with a small tea light | `WALL_THICKNESS` |
 | Solid wall under and over the picture | 2 and 1 | `FOOT_HEIGHT`, `RIM_HEIGHT` |
 | Pocket | 2 wider than the tea light, and 4 less deep, so that it can be taken out | `POCKET_CLEARANCE`, `TEA_LIGHT_GRIP` |
 | Ledge | 2.5 wide, at z = 92 | `LEDGE_WIDTH` |
@@ -81,14 +83,19 @@ that still shows at 1 to 2 mm halfway out and at 2 to 4 mm at the rim. No print 
 
 ### `src/lib/openings.ts`
 
-Which dark cells are really cut. The rest of the wall must hold together and print without supports.
+Which dark cells are really cut. The rest of the wall must hold together and print without supports, so
+every solid part needs something under it in the row below, in the order the rows are printed (rows are
+0.12 to 0.4 mm high; a printed layer is 0.2). The limits are app rules. They are nominal: the wall is made of
+whole cells of 0.2 to 0.4 mm, and widths are measured on its middle, so a bar is 1.0 to 1.4 mm wide, the
+thinnest part 0.7 to 1.0 mm, and an opening can measure 12.1 mm on the outside.
 
 | Routine | Spec | Code |
 | --- | --- | --- |
-| `barFloatingParts` | A solid part that would start in mid-air gets a bar of 1.2 mm down to the wall below (app rule). Then every solid cell is joined to the foot. | Matches. The bar goes to the nearest wall it can reach by leaning at most 0.25 mm per mm of height: 42 degrees from upright, together with the wall. A part that joins the wall within 0.4 mm of height, two printed layers, gets none |
-| `cutSpeck` | A loose part smaller than 1.44 mm2, a bar's width squared, is cut away instead of held (app rule): it is noise in the picture, and its bar would hide more than it shows. | Matches. Measured on the middle of the wall; a part that reaches the solid rim at the top is never cut away |
-| `barWideOpenings` | No opening is wider than 12 mm around the wall (app rule). | Matches. 32 places around the lamp; a bar stands at each place where it crosses an opening that is too wide, from solid wall to solid wall |
-| `separateTouchingHoles` | Two holes that touch only at a corner would share an edge between four facets [STL]. | The lower of the two cells is closed (app rule). The solid cells that met there are then joined by a whole cell |
+| `cutThinParts` | No solid part is smaller than two printed lines of 0.42 mm by two layers of 0.2 mm. What is thinner is cut, not thickened: on the table it is a line of 1.1 mm halfway out and 1.6 mm at the rim, which the light hardly shows. | Matches: the cells that a piece of that size can cover stay (a morphological opening) |
+| `cutUnheld` | A solid run rests on the wall below, over at least one line. Between two such places it is a bridge. An end may stick out 1 mm, a third of what a slicer takes for a cantilever [BS]. | Matches. The rest of the run is cut |
+| `holdUp` | A bar holds what would cost more than 1.5 mm of the picture, measured outward on the table, if it were cut. Below that no bar is worth its shadow. | Matches. The bar goes under the middle of the stretch that loses too much, to the nearest wall it can reach by leaning at most 0.25 mm per mm of height: 42 degrees from upright, together with the wall. The rows from its foot up are then done again |
+| `barWideOpenings` | No opening is wider than 12 mm around the wall. | Matches. 32 places around the lamp; a bar stands at each place where it crosses an opening that is too wide, from solid wall to solid wall |
+| `separateTouchingHoles` | Two holes that touch only at a corner would share an edge between four facets [STL]. | The lower of the two cells is closed. The solid cells that met there are then joined by a whole cell |
 | `explainNoOpenings` | The page offers a lamp only when at least one cell is cut (app rule). `exportSTL` doesn't check it: a solid wall is a valid mesh. | Matches. The mesh is built from the same `findHoles`, which doesn't depend on the tea light |
 
 ### `src/lib/preview.ts`
@@ -122,7 +129,7 @@ No primary source fixes these. The owner settled them on 2026-12-23 by picking t
 | O1 | From the picture to the wall | The picture lands on the table undistorted: "From the table to the wall" |
 | O2 | Mirroring | It reads the right way round on the table: "The right way round" |
 | O3 | Shape | A cone with a wall of 1.2 mm; no solid collar around the tea light |
-| O4 | Bars | Only where an opening is wider than 12 mm or a part would start in mid-air; no setting changes them. Loose specks are cut away |
+| O4 | Bars | Only where an opening is wider than 12 mm or a part would start in mid-air; no setting changes them. What is too thin to print is cut away |
 | O5 | Edge rows | They cut. 2 mm under the picture and 1 mm over it stay solid |
 | O6 | Sampling | Each cell averages the picture over its own place |
 | O7 | Tea light check | On the pocket: `validateTeaLight` |
