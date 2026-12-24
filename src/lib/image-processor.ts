@@ -1,162 +1,114 @@
+import { PICTURE_RADIUS, rowRadius } from './lamp-shape';
 import { clamp } from './utils';
 
+// The lit ring of the table in polar cells: rows from the lamp outward, columns counterclockwise from
+// the right, seen from above. True where the picture is dark, so where the wall is cut.
 export interface CutoutMask {
   data: boolean[][];
   columns: number;
   rows: number;
 }
 
+// Once: the picture fills the circle around the lamp. Four times: a small one on each side of it.
+export type Repeat = 1 | 4;
+
 export interface ProcessingParams {
-  angularResolution: number;
   threshold: number;
+  repeat: Repeat;
 }
 
-// How far a sample is past each limit. Averaged as distances, samples that agree can't end up on the
+// Cells of 0.5 mm outward and at most 0.8 mm around, on the table: under the 1 to 2 mm that a tea
+// light can show at best.
+export const MASK_COLUMNS = 960;
+export const MASK_ROWS = 175;
+
+// 0.2 mm on the table when the picture is used once.
+export const PICTURE_PIXELS = 1200;
+
+// How far each pixel is past each limit. Averaged as distances, pixels that agree can't end up on the
 // other side by rounding. `darkness` is weighted by alpha, so a transparent pixel adds no color to
-// its neighbors (docs/MATH-SPEC.md, `sampleBilinear`).
-interface Sample {
-  darkness: number; // alpha * (threshold - luma): dark above 0
-  opacity: number; // alpha - 128: visible from 0
+// its neighbors (docs/MATH-SPEC.md, `readPicture`).
+interface Picture {
+  size: number;
+  darkness: Float64Array; // alpha * (threshold - luma): dark above 0
+  opacity: Float64Array; // alpha - 128: visible from 0
 }
 
-const samplePixel = (
-  data: Uint8ClampedArray,
-  width: number,
-  threshold: number,
-  x: number,
-  y: number
-): Sample => {
-  const i = (y * width + x) * 4;
-  const r = data[i] ?? 0;
-  const g = data[i + 1] ?? 0;
-  const b = data[i + 2] ?? 0;
-  const alpha = data[i + 3] ?? 255;
-  // BT.709 luma, in whole numbers so that a gray's luma is exactly that gray.
-  const gray = (2126 * r + 7152 * g + 722 * b) / 10000;
-  return { darkness: alpha * (threshold - gray), opacity: alpha - 128 };
+const isDark = (darkness: number, opacity: number): boolean => opacity >= 0 && darkness > 0;
+
+const readPicture = ({ data, width }: ImageData, threshold: number): Picture => {
+  const darkness = new Float64Array(data.length / 4);
+  const opacity = new Float64Array(data.length / 4);
+  for (let i = 0; i < darkness.length; i++) {
+    const r = data[i * 4] ?? 0;
+    const g = data[i * 4 + 1] ?? 0;
+    const b = data[i * 4 + 2] ?? 0;
+    const alpha = data[i * 4 + 3] ?? 0;
+    // BT.709 luma, in whole numbers so that a gray's luma is exactly that gray.
+    const luma = (2126 * r + 7152 * g + 722 * b) / 10000;
+    darkness[i] = alpha * (threshold - luma);
+    opacity[i] = alpha - 128;
+  }
+  return { size: width, darkness, opacity };
 };
 
-const sampleBilinear = (imageData: ImageData, threshold: number, x: number, y: number): Sample => {
-  const { width, height, data } = imageData;
-  const clampedX = clamp(x, 0, width - 1);
-  const clampedY = clamp(y, 0, height - 1);
-  const x0 = Math.floor(clampedX);
-  const y0 = Math.floor(clampedY);
-  const x1 = Math.min(x0 + 1, width - 1);
-  const y1 = Math.min(y0 + 1, height - 1);
-  const dx = clampedX - x0;
-  const dy = clampedY - y0;
-
-  const p00 = samplePixel(data, width, threshold, x0, y0);
-  const p10 = samplePixel(data, width, threshold, x1, y0);
-  const p01 = samplePixel(data, width, threshold, x0, y1);
-  const p11 = samplePixel(data, width, threshold, x1, y1);
-
-  const w00 = (1 - dx) * (1 - dy);
-  const w10 = dx * (1 - dy);
-  const w01 = (1 - dx) * dy;
-  const w11 = dx * dy;
-
-  return {
-    darkness: p00.darkness * w00 + p10.darkness * w10 + p01.darkness * w01 + p11.darkness * w11,
-    opacity: p00.opacity * w00 + p10.opacity * w10 + p01.opacity * w01 + p11.opacity * w11,
-  };
+// Where the picture lies on the table, as fractions of PICTURE_RADIUS: how far its middle is from the
+// lamp's axis, and half its width. The four are the largest squares that fit between the diagonals and
+// inside the circle.
+const PLACEMENT: Record<Repeat, { distance: number; half: number }> = {
+  1: { distance: 0, half: 1 },
+  4: { distance: 2 / Math.sqrt(10), half: 1 / Math.sqrt(10) },
 };
 
-const sampleSupersampled = (imageData: ImageData, threshold: number, x: number, y: number): Sample => {
-  const spread = 0.35;
-  const samples = [
-    sampleBilinear(imageData, threshold, x, y),
-    sampleBilinear(imageData, threshold, x - spread, y - spread),
-    sampleBilinear(imageData, threshold, x + spread, y - spread),
-    sampleBilinear(imageData, threshold, x - spread, y + spread),
-    sampleBilinear(imageData, threshold, x + spread, y + spread),
-  ];
-  const total = samples.length;
-  const sum = samples.reduce(
-    (acc, sample) => {
-      acc.darkness += sample.darkness;
-      acc.opacity += sample.opacity;
-      return acc;
-    },
-    { darkness: 0, opacity: 0 }
-  );
-  return {
-    darkness: sum.darkness / total,
-    opacity: sum.opacity / total,
-  };
+// The pixel that belongs at a place on the table, or -1 beside the picture. The table is seen from
+// above, as the picture is: x to the right, y up. A repeated picture has its feet outward.
+const pixelAt = (radius: number, angle: number, repeat: Repeat, size: number): number => {
+  const { distance, half } = PLACEMENT[repeat];
+  const turn = (2 * Math.PI) / repeat;
+  const toFront = angle - turn * Math.round((angle + Math.PI / 2) / turn);
+  const x = (radius * Math.cos(toFront)) / PICTURE_RADIUS / half;
+  const y = ((radius * Math.sin(toFront)) / PICTURE_RADIUS + distance) / half;
+  if (Math.abs(x) > 1 || Math.abs(y) > 1) {
+    return -1;
+  }
+  const column = Math.min(size - 1, Math.floor(((x + 1) / 2) * size));
+  const row = Math.min(size - 1, Math.floor(((1 - y) / 2) * size));
+  return row * size + column;
 };
 
-const isDark = ({ darkness, opacity }: Sample): boolean => opacity >= 0 && darkness > 0;
-
-const hasPixel = (imageData: ImageData, threshold: number, dark: boolean): boolean => {
-  for (let y = 0; y < imageData.height; y++) {
-    for (let x = 0; x < imageData.width; x++) {
-      if (isDark(samplePixel(imageData.data, imageData.width, threshold, x, y)) === dark) {
-        return true;
-      }
+// The average of the picture over one cell, from points no more than a pixel apart.
+const isCellDark = (picture: Picture, repeat: Repeat, row: number, col: number): boolean => {
+  const { size, darkness, opacity } = picture;
+  const pixel = (2 * PICTURE_RADIUS * PLACEMENT[repeat].half) / size;
+  const inner = rowRadius(row, MASK_ROWS);
+  const depth = rowRadius(row + 1, MASK_ROWS) - inner;
+  const step = (2 * Math.PI) / MASK_COLUMNS;
+  const outward = Math.ceil(depth / pixel);
+  const around = Math.ceil(((inner + depth) * step) / pixel);
+  let darknessSum = 0;
+  let opacitySum = 0;
+  for (let i = 0; i < outward; i++) {
+    const radius = inner + (depth * (i + 0.5)) / outward;
+    for (let k = 0; k < around; k++) {
+      const at = pixelAt(radius, (col + (k + 0.5) / around) * step, repeat, size);
+      darknessSum += darkness[at] ?? 0;
+      opacitySum += opacity[at] ?? -128;
     }
   }
-  return false;
+  return isDark(darknessSum, opacitySum);
 };
 
-const buildRadialMask = (
-  imageData: ImageData,
-  threshold: number,
-  columns: number,
-  rows: number
-): boolean[][] => {
-  const { width, height } = imageData;
-  if (height === 0 || width === 0) {
-    throw new Error('Image has no data.');
-  }
-
-  const centerX = (width - 1) / 2;
-  const centerY = (height - 1) / 2;
-  const maxRadius = Math.min(centerX, centerY);
-  const angleStep = (2 * Math.PI) / columns;
-  const rowDenominator = Math.max(rows - 1, 1);
-
-  const mask: boolean[][] = Array.from({ length: rows }, () => Array.from({ length: columns }, () => false));
-
-  for (let row = 0; row < rows; row++) {
-    const rowData = mask[row];
-    if (!rowData) {
-      continue;
-    }
-    const radius = (maxRadius * (rows - 1 - row)) / rowDenominator;
-    for (let col = 0; col < columns; col++) {
-      const angle = (col + 0.5) * angleStep;
-      const x = centerX + Math.cos(angle) * radius;
-      const y = centerY + Math.sin(angle) * radius;
-      rowData[col] = isDark(sampleSupersampled(imageData, threshold, x, y));
-    }
-  }
-
-  return mask;
-};
-
-const getMaskResolution = (angularResolution: number): number => {
-  const base = Math.max(angularResolution * 12, 240);
-  return Math.min(720, Math.round(base));
-};
+const hasPixel = ({ darkness, opacity }: Picture, dark: boolean): boolean =>
+  darkness.some((value, i) => isDark(value, opacity[i] ?? 0) === dark);
 
 export function processImage(image: HTMLImageElement, params: ProcessingParams): CutoutMask {
-  if (!Number.isFinite(params.angularResolution) || !Number.isFinite(params.threshold)) {
+  if (!Number.isFinite(params.threshold)) {
     throw new Error('Processing parameters must be valid numbers.');
   }
 
-  const angularResolution = Math.round(params.angularResolution);
-  if (angularResolution < 3) {
-    throw new Error('Angular resolution must be at least 3.');
-  }
-
-  const threshold = clamp(params.threshold, 0, 255);
-
-  const maskResolution = getMaskResolution(angularResolution);
   const canvas = document.createElement('canvas');
-  canvas.width = maskResolution;
-  canvas.height = maskResolution;
+  canvas.width = PICTURE_PIXELS;
+  canvas.height = PICTURE_PIXELS;
   const ctx = canvas.getContext('2d');
   if (!ctx) {
     throw new Error('Failed to get canvas context.');
@@ -166,41 +118,32 @@ export function processImage(image: HTMLImageElement, params: ProcessingParams):
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
   const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const picture = readPicture(imageData, clamp(params.threshold, 0, 255));
 
-  if (imageData.width === 0 || imageData.height === 0) {
-    throw new Error('Image has no data.');
-  }
-
-  const columns = maskResolution;
-  const rows = maskResolution;
-  const data = buildRadialMask(imageData, threshold, columns, rows);
-
-  // Judged on the pixels: a blend can be dark where no pixel is, between white and a nearly visible
+  // Judged on the pixels: an average can be dark where no pixel is, between white and a nearly visible
   // black.
-  if (!hasPixel(imageData, threshold, true)) {
+  if (!hasPixel(picture, true)) {
     throw new Error(
       'No visible pixel is darker than the threshold, so there is nothing to cut. Try raising the threshold, or use an image with a dark silhouette.'
     );
   }
 
-  // Judged on the mask: the lamp uses only the disc inside the square image. Its first and last row
-  // are always solid (`findHoles` in stl-generator.ts), so nothing dark there can cut.
-  if (!data.slice(1, -1).some((row) => row.includes(true))) {
-    throw new Error(
-      'The dark parts are too small, or outside the circle that fits in the image, so there is nothing to cut. Make the drawing larger or move it toward the middle.'
-    );
-  }
-
-  // Judged on the whole image: a disc that is all dark still makes a lamp, held by its pillars.
-  if (!hasPixel(imageData, threshold, false)) {
+  // Judged on the whole image: a picture that is dark all over the lit ring still makes a lamp, held by
+  // its bars.
+  if (!hasPixel(picture, false)) {
     throw new Error(
       'Every pixel is darker than the threshold, so there is no silhouette. Try lowering the threshold, or use an image with a light background.'
     );
   }
 
-  return {
-    data,
-    columns,
-    rows,
-  };
+  // Each copy gets the same columns, so one is enough.
+  const columns = MASK_COLUMNS / params.repeat;
+  const data = Array.from({ length: MASK_ROWS }, (_row, row) => {
+    const once = Array.from({ length: columns }, (_col, col) =>
+      isCellDark(picture, params.repeat, row, col)
+    );
+    return Array.from({ length: params.repeat }, () => once).flat();
+  });
+
+  return { data, columns: MASK_COLUMNS, rows: MASK_ROWS };
 }

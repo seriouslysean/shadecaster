@@ -1,14 +1,20 @@
 import type { CutoutMask } from './image-processor';
-import { clamp } from './utils';
+import {
+  LEAN,
+  LIGHT_HEIGHT,
+  RIM_TOP,
+  WALL_THICKNESS,
+  WIDEST_RADIUS,
+  cutHeight,
+  rowRadius,
+  wallRadius,
+} from './lamp-shape';
+import { findHoles } from './openings';
 
-export interface GeometryParams {
-  domeDiameter: number;
-  domeHeight: number;
-  wallThickness: number;
-  wallHeight: number;
-  ledMountDiameter: number;
-  ledMountHeight: number;
-  pillarCount: number;
+// The body of the tea light in mm, without its flame.
+export interface TeaLight {
+  diameter: number;
+  depth: number;
 }
 
 export type StlFormat = 'binary' | 'ascii';
@@ -52,12 +58,6 @@ const formatStlNumber = (value: number): string =>
 const formatVector3 = ({ x, y, z }: Vector3): string =>
   `${formatStlNumber(x)} ${formatStlNumber(y)} ${formatStlNumber(z)}`;
 
-const polarToCartesian = (radius: number, angle: number, z: number): Vector3 => ({
-  x: normalizeZero(Math.cos(angle) * radius),
-  y: normalizeZero(Math.sin(angle) * radius),
-  z,
-});
-
 const writeVector3 = (view: DataView, offset: number, v: Vector3): number => {
   view.setFloat32(offset, v.x, true);
   view.setFloat32(offset + 4, v.y, true);
@@ -65,314 +65,180 @@ const writeVector3 = (view: DataView, offset: number, v: Vector3): number => {
   return offset + 12;
 };
 
-const validateGeometryParams = (params: GeometryParams): void => {
-  const values = Object.values(params);
-  if (values.some((value) => !Number.isFinite(value))) {
-    throw new Error('Geometry parameters must be valid numbers.');
-  }
-  if (params.domeDiameter <= 0 || params.domeHeight <= 0) {
-    throw new Error('Dome dimensions must be positive.');
-  }
-  if (params.wallThickness <= 0) {
-    throw new Error('Wall thickness must be greater than 0.');
-  }
-  if (params.wallHeight <= 0) {
-    throw new Error('Wall height must be greater than 0.');
-  }
-  if (params.ledMountDiameter <= 0 || params.ledMountHeight <= 0) {
-    throw new Error('Tea light mount dimensions must be positive.');
-  }
-  if (params.pillarCount < 3) {
-    throw new Error('Pillar count must be at least 3.');
-  }
+// A point of the lamp's profile: its distance from the axis and its height.
+type ProfilePoint = [radius: number, height: number];
 
-  const radius = params.domeDiameter / 2;
-  const teaLightRadius = params.ledMountDiameter / 2;
-  if (params.wallThickness >= radius) {
-    throw new Error('Wall thickness must be smaller than the dome radius.');
+// From the face of the tea light to the middle of what shines, on an LED tea light with a plastic flame.
+const LIGHT_BELOW_FACE = 7;
+const POCKET_CLEARANCE = 1; // around the tea light
+const TEA_LIGHT_GRIP = 4; // what stands out of the pocket, to take it out by
+const LEDGE_WIDTH = 2.5;
+
+// Half the wall, measured level instead of square to it.
+const HALF_WALL = (WALL_THICKNESS / 2) * Math.hypot(1, LEAN);
+
+// One side of the wall from the table up: the foot, the edges of the rows of openings, the widest point.
+const wallProfile = (offset: number, rows: number): ProfilePoint[] => {
+  const heights = [
+    0,
+    ...Array.from({ length: rows + 1 }, (_edge, row) => cutHeight(rowRadius(row, rows), offset)),
+    RIM_TOP,
+  ];
+  return heights.map((height) => [wallRadius(height, offset), height]);
+};
+
+// The rest of the lamp, from the outside of the widest point to the inside of it: up the cone, over
+// the edge of the pocket, down to the ledge that carries the tea light, and back.
+const topProfile = (
+  outer: ProfilePoint,
+  inner: ProfilePoint,
+  { diameter, depth }: TeaLight
+): ProfilePoint[] => {
+  const pocket = diameter / 2 + POCKET_CLEARANCE;
+  const ledge = LIGHT_HEIGHT + LIGHT_BELOW_FACE;
+  const edge = ledge + depth - TEA_LIGHT_GRIP;
+  return [
+    outer,
+    [pocket + WALL_THICKNESS, ledge - 1],
+    [pocket + WALL_THICKNESS, edge],
+    [pocket, edge],
+    [pocket, ledge],
+    [pocket - LEDGE_WIDTH, ledge],
+    [pocket - LEDGE_WIDTH, ledge - WALL_THICKNESS],
+    inner,
+  ];
+};
+
+const validateTeaLight = (teaLight: TeaLight): void => {
+  if (Object.values(teaLight).some((value) => !Number.isFinite(value))) {
+    throw new Error('The tea light sizes must be valid numbers.');
   }
-  if (teaLightRadius + params.wallThickness >= radius) {
-    throw new Error('Tea light hole must be smaller than the dome diameter.');
+  // The ledge needs an opening for the light, and the cone has to get narrower toward the pocket.
+  const pocket = teaLight.diameter / 2 + POCKET_CLEARANCE;
+  if (pocket <= LEDGE_WIDTH || pocket + WALL_THICKNESS >= WIDEST_RADIUS - HALF_WALL) {
+    throw new Error('The tea light diameter does not fit the lamp.');
+  }
+  if (teaLight.depth <= TEA_LIGHT_GRIP) {
+    throw new Error('The tea light is not deep enough to hold.');
   }
 };
 
-const interpolateRadius = (from: number, to: number, progress: number): number =>
-  to + (from - to) * Math.cos(progress * (Math.PI / 2));
-
-// Holes that touch only at a corner would leave an edge with four facets there, so the lower one gives
-// up its cell. The cell above that one is solid, so closing it makes no new corner with the row above,
-// and one pass from the top is enough.
-const separateTouchingHoles = (holes: boolean[][], columns: number): void => {
-  for (let row = 1; row < holes.length; row++) {
-    const above = holes[row - 1] ?? [];
-    const current = holes[row] ?? [];
-    for (let col = 0; col < columns; col++) {
-      const neighbors = [(col - 1 + columns) % columns, (col + 1) % columns];
-      const touches = neighbors.some((beside) => above[beside] && !current[beside]);
-      if (current[col] && !above[col] && touches) {
-        current[col] = false;
-      }
-    }
-  }
-};
-
-const findPillarColumns = (columns: number, params: GeometryParams): boolean[] => {
-  const epsilon = 1e-6;
-  const innerRadius = params.domeDiameter / 2 - params.wallThickness;
-  const angleStep = (2 * Math.PI) / columns;
-  const pillarCount = Math.max(3, Math.round(params.pillarCount));
-  const pillarStep = (2 * Math.PI) / pillarCount;
-  const minPillarWidth = params.wallThickness / Math.max(innerRadius, epsilon);
-  const targetPillarWidth = pillarStep * 0.25;
-  const pillarWidth = Math.min(pillarStep, Math.max(targetPillarWidth, minPillarWidth));
-  const pillarHalf = pillarWidth / 2;
-
-  const pillarColumns = Array.from({ length: columns }, () => false);
-  for (let col = 0; col < columns; col++) {
-    const angle = (col + 0.5) * angleStep;
-    const normalized = (angle + 2 * Math.PI) % (2 * Math.PI);
-    const pillarIndex = Math.round(normalized / pillarStep) % pillarCount;
-    const center = pillarIndex * pillarStep;
-    const delta = Math.abs(normalized - center);
-    const wrapped = Math.min(delta, 2 * Math.PI - delta);
-    pillarColumns[col] = wrapped <= pillarHalf + epsilon;
-  }
-  return pillarColumns;
-};
-
-// The cells that are really cut: dark in the mask, off the pillars and the two solid rows.
-const findHoles = (cutout: CutoutMask, params: GeometryParams): boolean[][] => {
-  const { data, columns, rows } = cutout;
-  const pillarColumns = findPillarColumns(columns, params);
-  const holes = Array.from({ length: rows }, (_row, row) =>
-    pillarColumns.map(
-      (isPillar, col) => row > 0 && row < rows - 1 && !isPillar && (data[row]?.[col] ?? false)
-    )
-  );
-  separateTouchingHoles(holes, columns);
-  return holes;
-};
-
-// Why the lamp would have no opening at all, or null when it has one. `exportSTL` doesn't ask: a solid
-// wall is a valid mesh.
-export const explainNoOpenings = (cutout: CutoutMask, params: GeometryParams): string | null => {
-  if (findPillarColumns(cutout.columns, params).every(Boolean)) {
-    return 'The bars that hold the lamp fill the whole wall, so there is nothing to cut. Use fewer angles, a thinner wall or a wider dome.';
-  }
-  if (!findHoles(cutout, params).some((row) => row.includes(true))) {
-    return 'The dark parts only land on the bars that hold the lamp, so there is nothing to cut. Try raising the threshold, or make the drawing larger.';
-  }
-  return null;
-};
-
-function generateGeometry(cutout: CutoutMask, params: GeometryParams): Triangle[] {
-  if (cutout.columns < 3 || cutout.rows < 3) {
+function generateGeometry(cutout: CutoutMask, teaLight: TeaLight): Triangle[] {
+  const { columns, rows } = cutout;
+  if (columns < 3 || rows < 3) {
     throw new Error('Cutout mask resolution must be at least 3x3.');
   }
 
   const triangles: Triangle[] = [];
-  const outerRadius = params.domeDiameter / 2;
-  const wallThickness = params.wallThickness;
-  const innerRadius = outerRadius - wallThickness;
-  const baseThickness = wallThickness;
-  const wallHeight = params.wallHeight;
-  const wallTop = baseThickness + wallHeight;
-  const domeHeight = params.domeHeight;
-  const domeTop = wallTop + domeHeight;
-  const teaLightRadius = params.ledMountDiameter / 2;
-  const clearance = Math.max(0.4, wallThickness * 0.25);
-  const pocketRadius = teaLightRadius + clearance;
-  const lipWidth = Math.min(Math.max(wallThickness * 1.5, 2), teaLightRadius * 0.25);
-  const innerHoleMax = Math.max(innerRadius - wallThickness, wallThickness);
-  const innerHoleRadius = Math.min(
-    Math.max(teaLightRadius - lipWidth, wallThickness),
-    innerHoleMax
-  );
-  const pocketDepthMax = Math.max(domeHeight - wallThickness, wallThickness);
-  const pocketDepth = clamp(params.ledMountHeight, wallThickness, pocketDepthMax);
-  const pocketBottom = domeTop - pocketDepth;
-  const innerDomeHeight = Math.max(domeHeight - pocketDepth, 0);
-  const openingRadius = pocketRadius;
-  const domeShellThickness = wallThickness;
-  const domeOuterTopRadius = openingRadius + domeShellThickness;
+  const holes = findHoles(cutout);
+  const outer = wallProfile(HALF_WALL, rows);
+  const inner = wallProfile(-HALF_WALL, rows);
+  const topLevel = rows + 2;
 
-  const columns = cutout.columns;
-  const rows = cutout.rows;
-  const angleStep = (2 * Math.PI) / columns;
-  const holes = findHoles(cutout, params);
-  const isSolid = (row: number, col: number): boolean => !(holes[row]?.[col] ?? false);
-
-  const addRadialFace = (angle: number, zBottom: number, zTop: number, flip: boolean): void => {
-    const outerBottom = polarToCartesian(outerRadius, angle, zBottom);
-    const outerTop = polarToCartesian(outerRadius, angle, zTop);
-    const innerTop = polarToCartesian(innerRadius, angle, zTop);
-    const innerBottom = polarToCartesian(innerRadius, angle, zBottom);
-    if (flip) {
-      addQuad(triangles, outerBottom, innerBottom, innerTop, outerTop);
-    } else {
-      addQuad(triangles, outerBottom, outerTop, innerTop, innerBottom);
-    }
+  // Lines run up the wall at the edges of the columns; line `columns` is line 0 again.
+  const pointAt = ([radius, height]: ProfilePoint = [0, 0], line: number): Vector3 => {
+    const angle = ((line % columns) * 2 * Math.PI) / columns;
+    return {
+      x: normalizeZero(Math.cos(angle) * radius),
+      y: normalizeZero(Math.sin(angle) * radius),
+      z: height,
+    };
   };
 
-  const addHorizontalFace = (
-    z: number,
-    angle1: number,
-    angle2: number,
-    flip: boolean
+  // The surface between two points of the profile, over one column. The profile runs up the outside
+  // and down the inside, so the surface faces out of the material.
+  const addBand = (
+    from: ProfilePoint | undefined,
+    to: ProfilePoint | undefined,
+    col: number
   ): void => {
-    const outer1 = polarToCartesian(outerRadius, angle1, z);
-    const outer2 = polarToCartesian(outerRadius, angle2, z);
-    const inner2 = polarToCartesian(innerRadius, angle2, z);
-    const inner1 = polarToCartesian(innerRadius, angle1, z);
-    if (flip) {
-      addQuad(triangles, outer1, inner1, inner2, outer2);
-    } else {
-      addQuad(triangles, outer1, outer2, inner2, inner1);
+    addQuad(
+      triangles,
+      pointAt(from, col),
+      pointAt(from, col + 1),
+      pointAt(to, col + 1),
+      pointAt(to, col)
+    );
+  };
+
+  // The wall in levels: 0 is the table, 1 to rows + 1 are the edges of the rows, the last one is the
+  // widest point. Part `level` of a column lies above that level; the first and the last are solid.
+  const isSolid = (level: number, col: number): boolean =>
+    !(holes[level - 1]?.[(col + columns) % columns] ?? false);
+
+  // Only the levels where an opening begins or ends on either side of a line get a vertex. Both sides
+  // use all of them, so that each edge is shared by exactly two facets.
+  const levelsOnLine = Array.from({ length: columns }, (_line, line) =>
+    Array.from({ length: topLevel + 1 }, (_level, level) => level).filter(
+      (level) =>
+        level === 0 ||
+        level === topLevel ||
+        [line - 1, line].some((col) => isSolid(level - 1, col) !== isSolid(level, col))
+    )
+  );
+  const levelsBetween = (line: number, low: number, high: number): number[] =>
+    (levelsOnLine[line % columns] ?? []).filter((level) => level >= low && level <= high);
+
+  // One side of the wall over one column, between the vertices on its two lines.
+  const addWall = (profile: ProfilePoint[], low: number, high: number, a: number, b: number): void => {
+    const [levelsA, levelsB] = [levelsBetween(a, low, high), levelsBetween(b, low, high)];
+    let i = 0;
+    let k = 0;
+    while (i < levelsA.length - 1 || k < levelsB.length - 1) {
+      const pointA = pointAt(profile[levelsA[i] ?? 0], a);
+      const pointB = pointAt(profile[levelsB[k] ?? 0], b);
+      if ((levelsA[i + 1] ?? Infinity) <= (levelsB[k + 1] ?? Infinity)) {
+        i += 1;
+        addTriangle(triangles, pointA, pointB, pointAt(profile[levelsA[i] ?? 0], a));
+      } else {
+        k += 1;
+        addTriangle(triangles, pointA, pointB, pointAt(profile[levelsB[k] ?? 0], b));
+      }
     }
   };
 
-  const centerBottom: Vector3 = { x: 0, y: 0, z: 0 };
-  const centerTop: Vector3 = { x: 0, y: 0, z: baseThickness };
-
-  for (let col = 0; col < columns; col++) {
-    const angle1 = col * angleStep;
-    const angle2 = (col + 1) * angleStep;
-
-    const outerBottom1 = polarToCartesian(outerRadius, angle1, 0);
-    const outerBottom2 = polarToCartesian(outerRadius, angle2, 0);
-    const innerTop1 = polarToCartesian(innerRadius, angle1, baseThickness);
-    const innerTop2 = polarToCartesian(innerRadius, angle2, baseThickness);
-
-    // Base bottom: solid disc
-    addTriangle(triangles, centerBottom, outerBottom2, outerBottom1);
-
-    // Base top inner: disc from center to innerRadius
-    addTriangle(triangles, centerTop, innerTop1, innerTop2);
-
-    // Outer wall from z=0 to z=baseThickness only
-    const outerTop1 = polarToCartesian(outerRadius, angle1, baseThickness);
-    const outerTop2 = polarToCartesian(outerRadius, angle2, baseThickness);
-    addQuad(triangles, outerBottom1, outerBottom2, outerTop2, outerTop1);
-
-    // Inner wall starts at baseThickness; the base is solid below.
-
-    // Horizontal cap at baseThickness for cutout areas at bottom row
-    const bottomRow = rows - 1;
-    if (!isSolid(bottomRow, col)) {
-      addQuad(triangles, outerTop1, outerTop2, innerTop2, innerTop1);
-    }
-  }
-
-  for (let col = 0; col < columns; col++) {
-    const angle1 = col * angleStep;
-    const angle2 = (col + 1) * angleStep;
-    const prevCol = (col - 1 + columns) % columns;
-    const nextCol = (col + 1) % columns;
-
-    for (let row = 0; row < rows; row++) {
-      if (!isSolid(row, col)) {
+  // The sides of the openings along one line.
+  const addSides = (line: number): void => {
+    const levels = levelsBetween(line, 0, topLevel);
+    for (const [i, low] of levels.slice(0, -1).entries()) {
+      const high = levels[i + 1] ?? topLevel;
+      const [before, after] = [isSolid(low, line - 1), isSolid(low, line)];
+      if (before === after) {
         continue;
       }
-
-      const zTop = wallTop - (row / rows) * wallHeight;
-      const zBottom = wallTop - ((row + 1) / rows) * wallHeight;
-
-      const outerBottom1 = polarToCartesian(outerRadius, angle1, zBottom);
-      const outerBottom2 = polarToCartesian(outerRadius, angle2, zBottom);
-      const outerTop1 = polarToCartesian(outerRadius, angle1, zTop);
-      const outerTop2 = polarToCartesian(outerRadius, angle2, zTop);
-      addQuad(triangles, outerBottom1, outerBottom2, outerTop2, outerTop1);
-
-      const innerBottom1 = polarToCartesian(innerRadius, angle1, zBottom);
-      const innerBottom2 = polarToCartesian(innerRadius, angle2, zBottom);
-      const innerTop1 = polarToCartesian(innerRadius, angle1, zTop);
-      const innerTop2 = polarToCartesian(innerRadius, angle2, zTop);
-      addQuad(triangles, innerTop1, innerTop2, innerBottom2, innerBottom1);
-
-      if (!isSolid(row, prevCol)) {
-        addRadialFace(angle1, zBottom, zTop, false);
-      }
-      if (!isSolid(row, nextCol)) {
-        addRadialFace(angle2, zBottom, zTop, true);
-      }
-      if (row > 0 && !isSolid(row - 1, col)) {
-        addHorizontalFace(zTop, angle1, angle2, false);
-      }
-      if (row < rows - 1 && !isSolid(row + 1, col)) {
-        addHorizontalFace(zBottom, angle1, angle2, true);
+      const outside = [pointAt(outer[low], line), pointAt(outer[high], line)] as const;
+      const inside = [pointAt(inner[low], line), pointAt(inner[high], line)] as const;
+      if (after) {
+        addQuad(triangles, outside[0], outside[1], inside[1], inside[0]);
+      } else {
+        addQuad(triangles, outside[0], inside[0], inside[1], outside[1]);
       }
     }
-  }
+  };
 
-  const domeSegments = columns;
-  const domeAngleStep = angleStep;
-  const domeSteps = Math.max(8, Math.round(domeSegments / 6));
-  for (let step = 0; step < domeSteps; step++) {
-    const t1 = step / domeSteps;
-    const t2 = (step + 1) / domeSteps;
-    const z1 = wallTop + domeHeight * t1;
-    const z2 = wallTop + domeHeight * t2;
-    const outerR1 = interpolateRadius(outerRadius, domeOuterTopRadius, t1);
-    const outerR2 = interpolateRadius(outerRadius, domeOuterTopRadius, t2);
+  const top = topProfile(outer[topLevel] ?? [0, 0], inner[topLevel] ?? [0, 0], teaLight);
 
-    for (let i = 0; i < domeSegments; i++) {
-      const angle1 = i * domeAngleStep;
-      const angle2 = (i + 1) * domeAngleStep;
-      const outer1 = polarToCartesian(outerR1, angle1, z1);
-      const outer2 = polarToCartesian(outerR1, angle2, z1);
-      const outer3 = polarToCartesian(outerR2, angle2, z2);
-      const outer4 = polarToCartesian(outerR2, angle1, z2);
-      addQuad(triangles, outer1, outer2, outer3, outer4);
-    }
-  }
-
-  const innerSteps =
-    innerDomeHeight > 0 ? Math.max(4, Math.round(domeSteps * (innerDomeHeight / domeHeight))) : 0;
-  if (innerSteps > 0) {
-    for (let step = 0; step < innerSteps; step++) {
-      const t1 = step / innerSteps;
-      const t2 = (step + 1) / innerSteps;
-      const z1 = wallTop + innerDomeHeight * t1;
-      const z2 = wallTop + innerDomeHeight * t2;
-      const innerR1 = interpolateRadius(innerRadius, innerHoleRadius, t1);
-      const innerR2 = interpolateRadius(innerRadius, innerHoleRadius, t2);
-
-      for (let i = 0; i < domeSegments; i++) {
-        const angle1 = i * domeAngleStep;
-        const angle2 = (i + 1) * domeAngleStep;
-        const inner1 = polarToCartesian(innerR1, angle1, z1);
-        const inner2 = polarToCartesian(innerR1, angle2, z1);
-        const inner3 = polarToCartesian(innerR2, angle2, z2);
-        const inner4 = polarToCartesian(innerR2, angle1, z2);
-        addQuad(triangles, inner4, inner3, inner2, inner1);
+  for (let col = 0; col < columns; col++) {
+    let low = 0;
+    for (let level = 1; level <= topLevel; level++) {
+      const endsSolid = isSolid(level - 1, col);
+      if (level < topLevel && endsSolid === isSolid(level, col)) {
+        continue;
       }
+      if (endsSolid) {
+        addWall(outer, low, level, col, col + 1);
+        addWall(inner, low, level, col + 1, col);
+      }
+      if (level < topLevel) {
+        // The top or the bottom of an opening.
+        if (endsSolid) addBand(outer[level], inner[level], col);
+        else addBand(inner[level], outer[level], col);
+      }
+      low = level;
     }
-  }
-
-  for (let i = 0; i < domeSegments; i++) {
-    const angle1 = i * domeAngleStep;
-    const angle2 = (i + 1) * domeAngleStep;
-    const pocketTop1 = polarToCartesian(openingRadius, angle1, domeTop);
-    const pocketTop2 = polarToCartesian(openingRadius, angle2, domeTop);
-    const pocketBottom1 = polarToCartesian(openingRadius, angle1, pocketBottom);
-    const pocketBottom2 = polarToCartesian(openingRadius, angle2, pocketBottom);
-    addQuad(triangles, pocketTop1, pocketTop2, pocketBottom2, pocketBottom1);
-
-    const lipOuter1 = polarToCartesian(openingRadius, angle1, pocketBottom);
-    const lipOuter2 = polarToCartesian(openingRadius, angle2, pocketBottom);
-    const lipInner1 = polarToCartesian(innerHoleRadius, angle1, pocketBottom);
-    const lipInner2 = polarToCartesian(innerHoleRadius, angle2, pocketBottom);
-    addQuad(triangles, lipOuter1, lipOuter2, lipInner2, lipInner1);
-  }
-
-  for (let i = 0; i < domeSegments; i++) {
-    const angle1 = i * domeAngleStep;
-    const angle2 = (i + 1) * domeAngleStep;
-    const outer1 = polarToCartesian(domeOuterTopRadius, angle1, domeTop);
-    const outer2 = polarToCartesian(domeOuterTopRadius, angle2, domeTop);
-    const inner1 = polarToCartesian(openingRadius, angle1, domeTop);
-    const inner2 = polarToCartesian(openingRadius, angle2, domeTop);
-    addQuad(triangles, outer1, outer2, inner2, inner1);
+    addSides(col);
+    addBand(inner[0], outer[0], col);
+    for (const [i, from] of top.slice(0, -1).entries()) addBand(from, top[i + 1], col);
   }
 
   return triangles;
@@ -399,7 +265,7 @@ function calculateNormal(v1: Vector3, v2: Vector3, v3: Vector3): Vector3 {
 }
 
 // The 1989 STL spec asks for coordinates above zero, and the model stands on z = 0 around the z axis.
-// The margin is far thinner than a printed layer, so the base still prints on the bed if a slicer
+// The margin is far thinner than a printed layer, so the foot still prints on the bed if a slicer
 // keeps the height.
 const STL_MARGIN = 0.01;
 
@@ -483,11 +349,11 @@ function generateAsciiSTL(triangles: Triangle[]): string[] {
 
 export function exportSTL(
   cutout: CutoutMask,
-  params: GeometryParams,
+  teaLight: TeaLight,
   format: StlFormat = 'binary'
 ): Blob {
-  validateGeometryParams(params);
-  const triangles = generateGeometry(cutout, params);
+  validateTeaLight(teaLight);
+  const triangles = generateGeometry(cutout, teaLight);
   if (format === 'ascii') {
     return new Blob(generateAsciiSTL(triangles), { type: 'application/sla' });
   }

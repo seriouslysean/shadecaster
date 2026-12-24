@@ -92,8 +92,11 @@ src/
 ├── pages/              # Astro pages (UI)
 │   └── index.astro    # Main application page
 ├── lib/               # Core logic modules
-│   ├── image-processor.ts # Image processing and radial sampling
-│   ├── stl-generator.ts   # STL file generation
+│   ├── lamp-shape.ts      # The lamp's sizes, and where its light lands
+│   ├── image-processor.ts # Which cells of the wall are dark in the picture
+│   ├── openings.ts        # Which of those are cut, and the bars between them
+│   ├── preview.ts         # The light on the table, for the page
+│   ├── stl-generator.ts   # The mesh and the STL file
 │   └── utils.ts           # Shared helpers
 └── main.ts            # Client-side application logic
 

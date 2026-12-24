@@ -1,7 +1,7 @@
 // Helpers for the math spec tests (docs/MATH-SPEC.md). They read the generator's real output;
 // nothing here re-implements the code under test.
 import type { CutoutMask } from '../../src/lib/image-processor';
-import type { GeometryParams } from '../../src/lib/stl-generator';
+import type { TeaLight } from '../../src/lib/stl-generator';
 
 export type Vec = [number, number, number];
 
@@ -11,29 +11,13 @@ export interface Facet {
 }
 
 // The app's own defaults (the fields' values in src/pages/index.astro).
-export const DEFAULT_PARAMS: GeometryParams = {
-  domeDiameter: 60,
-  domeHeight: 20,
-  wallThickness: 1.6,
-  wallHeight: 25,
-  ledMountDiameter: 38,
-  ledMountHeight: 16,
-  pillarCount: 18,
-};
+export const TEA_LIGHT: TeaLight = { diameter: 38, depth: 16 };
 
-// Radii and heights that generateGeometry (src/lib/stl-generator.ts) derives from DEFAULT_PARAMS,
-// worked by hand.
-export const DEFAULT_SHAPE = {
-  outerRadius: 30,
-  innerRadius: 28.4,
-  openingRadius: 19.4, // 38 / 2 + max(0.4, 1.6 * 0.25)
-  innerHoleRadius: 16.6, // 19 - min(max(2.4, 2), 4.75)
-  domeOuterTopRadius: 21, // 19.4 + 1.6
-  baseThickness: 1.6,
-  wallTop: 26.6,
-  domeTop: 46.6,
-  pocketBottom: 30.6, // 46.6 - 16
-};
+// From docs/MATH-SPEC.md, "The lamp", in mm.
+export const LIGHT_HEIGHT = 85;
+export const LEDGE_HEIGHT = 92;
+export const PICTURE_RADIUS = 120;
+export const DARK_RADIUS = 32.46; // 85 * 31.7 / 83
 
 export const makeMask = (
   columns: number,
@@ -70,8 +54,8 @@ export const parseBinaryStl = (buffer: ArrayBuffer): Facet[] => {
   return facets;
 };
 
-// The same facets with the lamp's axis on x = y = 0 and its base on z = 0, where the shape helpers
-// below measure from. The file itself holds the lamp away from the origin.
+// The same facets with the lamp's axis on x = y = 0 and its foot on z = 0, as docs/MATH-SPEC.md places
+// it. The file itself holds the lamp away from the origin.
 export const centered = (facets: Facet[]): Facet[] => {
   const low: Vec = [Infinity, Infinity, Infinity];
   const high: Vec = [-Infinity, -Infinity, -Infinity];
@@ -91,39 +75,56 @@ export const centered = (facets: Facet[]): Facet[] => {
 
 export const radius = (v: Vec): number => Math.hypot(v[0], v[1]);
 
-export const centroid = (f: Facet): Vec => {
-  const [a, b, c] = f.vertices;
-  return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3];
+const vertexKey = (v: Vec): string => v.map((x) => Math.round(x / 1e-4)).join(',');
+
+const minus = (a: Vec, b: Vec): Vec => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const dot = (a: Vec, b: Vec): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a: Vec, b: Vec): Vec => [
+  a[1] * b[2] - a[2] * b[1],
+  a[2] * b[0] - a[0] * b[2],
+  a[0] * b[1] - a[1] * b[0],
+];
+
+// Whether the light, a point on the axis, reaches (x, y) on the table past the lamp: no facet meets
+// the ray (Moller and Trumbore, 1997). A ray along the edge between two facets counts as blocked.
+export const isLit = (facets: Facet[], x: number, y: number): boolean => {
+  const light: Vec = [0, 0, LIGHT_HEIGHT];
+  const ray = minus([x, y, 0], light);
+  return !facets.some(({ vertices: [a, b, c] }) => {
+    const sides = Math.sign(x * a[1] - y * a[0]) + Math.sign(x * b[1] - y * b[0]) + Math.sign(x * c[1] - y * c[0]);
+    if (Math.abs(sides) === 3) return false; // all of it left or right of the ray
+    const [ab, ac, toLight] = [minus(b, a), minus(c, a), minus(light, a)];
+    const p = cross(ray, ac);
+    const det = dot(ab, p);
+    if (det === 0) return false;
+    const u = dot(toLight, p) / det;
+    const q = cross(toLight, ab);
+    const v = dot(ray, q) / det;
+    const along = dot(ac, q) / det;
+    return u > -1e-6 && v > -1e-6 && u + v < 1 + 1e-6 && along > 0 && along < 1;
+  });
 };
 
-// Component of the facet normal along the outward radial direction at its centroid.
-export const radialComponent = (f: Facet): number => {
-  const c = centroid(f);
-  const r = radius(c);
-  return (f.normal[0] * c[0] + f.normal[1] * c[1]) / r;
+// How many separate pieces the facets make: facets that share a vertex belong together.
+export const countPieces = (facets: Facet[]): number => {
+  const parent = new Map<string, string>();
+  const find = (key: string): string => {
+    let root = key;
+    while (parent.get(root) !== root) root = parent.get(root) ?? root;
+    parent.set(key, root);
+    return root;
+  };
+  for (const { vertices } of facets) {
+    const keys = vertices.map(vertexKey);
+    for (const key of keys) if (!parent.has(key)) parent.set(key, key);
+    for (const key of keys) parent.set(find(key), find(keys[0] ?? ''));
+  }
+  return [...parent.keys()].filter((key) => find(key) === key).length;
 };
-
-const near = (a: number, b: number, tol = 1e-3): boolean => Math.abs(a - b) < tol;
-
-// Facets on the vertical cylinder of radius r, between z0 and z1.
-export const cylinderFacets = (facets: Facet[], r: number, z0: number, z1: number): Facet[] =>
-  facets.filter(
-    (f) =>
-      f.vertices.every((v) => near(radius(v), r) && v[2] > z0 - 1e-3 && v[2] < z1 + 1e-3) &&
-      Math.abs(f.normal[2]) < 1e-3
-  );
-
-// Facets in the horizontal plane z, with every vertex between radii r0 and r1.
-export const planeFacets = (facets: Facet[], z: number, r0: number, r1: number): Facet[] =>
-  facets.filter((f) =>
-    f.vertices.every((v) => near(v[2], z) && radius(v) > r0 - 1e-3 && radius(v) < r1 + 1e-3)
-  );
 
 // Every number of an ASCII STL, facet by facet: the normal, then the three vertices.
 export const asciiNumbers = (text: string): string[] =>
   [...text.matchAll(/^\s*(?:facet normal|vertex) (\S+) (\S+) (\S+)$/gm)].flatMap((m) => m.slice(1));
-
-const vertexKey = (v: Vec): string => v.map((x) => Math.round(x / 1e-4)).join(',');
 
 export interface EdgeReport {
   // undirected edges used by a number of facets other than 2
@@ -154,40 +155,21 @@ export const edgeReport = (facets: Facet[]): EdgeReport => {
 
 // Signed volume by the divergence theorem: the sum of signed tetrahedra from the origin.
 export const signedVolume = (facets: Facet[]): number =>
-  facets.reduce((sum, { vertices: [a, b, c] }) => {
-    const det =
-      a[0] * (b[1] * c[2] - b[2] * c[1]) -
-      a[1] * (b[0] * c[2] - b[2] * c[0]) +
-      a[2] * (b[0] * c[1] - b[1] * c[0]);
-    return sum + det / 6;
-  }, 0);
+  facets.reduce((sum, { vertices: [a, b, c] }) => sum + dot(a, cross(b, c)) / 6, 0);
 
 // Right-hand-rule normal from the vertex order.
 export const windingNormal = ({ vertices: [a, b, c] }: Facet): Vec => {
-  const u: Vec = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-  const v: Vec = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-  const n: Vec = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+  const n = cross(minus(b, a), minus(c, a));
   const len = Math.hypot(...n);
   return [n[0] / len, n[1] / len, n[2] / len];
 };
 
 // processImage draws the upload into a canvas and reads it back with getImageData. This stub
 // stands in for that canvas: getImageData returns the given RGBA pixels, so the test controls
-// exactly what the sampler sees. The pixel function must cover a size x size image, where size
-// is the mask resolution processImage picks (240 for angular resolution 18).
-type Rgba = [number, number, number, number];
+// exactly what the sampler sees.
+export type Rgba = [number, number, number, number];
 
-export const withCanvasPixels = <T>(
-  size: number,
-  pixel: (x: number, y: number) => Rgba,
-  run: () => T
-): T => {
-  const data = new Uint8ClampedArray(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      data.set(pixel(x, y), (y * size + x) * 4);
-    }
-  }
+export const withCanvasPixels = <T>(pixel: (x: number, y: number) => Rgba, run: () => T): T => {
   const canvas = {
     width: 0,
     height: 0,
@@ -195,11 +177,12 @@ export const withCanvasPixels = <T>(
       imageSmoothingEnabled: true,
       imageSmoothingQuality: 'high',
       drawImage: () => undefined,
-      getImageData: (_x: number, _y: number, w: number, h: number) => {
-        if (w !== size || h !== size) {
-          throw new Error(`stub holds ${size}x${size} pixels, processImage asked for ${w}x${h}`);
+      getImageData: (_x: number, _y: number, width: number, height: number) => {
+        const data = new Uint8ClampedArray(width * height * 4);
+        for (let i = 0; i < width * height; i += 1) {
+          data.set(pixel(i % width, Math.floor(i / width)), i * 4);
         }
-        return { width: size, height: size, data };
+        return { width, height, data };
       },
     }),
   };

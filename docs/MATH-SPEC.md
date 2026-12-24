@@ -1,9 +1,9 @@
 # Math spec
 
-The correct behavior of each math routine in `src/lib/`, the sources it comes from, and where
-the code deviates. Audited at commit `a322d8a`.
+The lamp's geometry, the correct behavior of each math routine in `src/lib/`, the sources they come
+from, and where the code deviates.
 
-Tests: `tests/spec/`. `Dn` in a test's name is the deviation it guards against. A new
+Tests: `tests/spec/`. `Dn` in a test's name is the deviation it guards against, `On` the decision. A new
 deviation gets the next id, a row under "Deviations" and a test marked `test.fail()` that asserts the
 spec: it fails until the math is fixed, and the fix drops the marker.
 
@@ -19,9 +19,54 @@ spec: it fails until the math is fixed, and the fix drops the marker.
 | PD | T. Porter, T. Duff, "Compositing Digital Images", SIGGRAPH 1984 |
 | CC4 | W3C, *CSS Color Module Level 4*, §13.4 "Interpolating with Alpha": premultiply, interpolate, divide by the interpolated alpha |
 | HTML | WHATWG HTML Standard, canvas section "Premultiplied alpha and the 2D rendering context"; `getImageData` returns non-premultiplied RGBA |
-| NR | W. Press et al., *Numerical Recipes*, 3rd ed. (2007), §3.6, bilinear interpolation (eq. 3.6.5) |
 | PMP | M. Botsch et al., *Polygon Mesh Processing* (2010), mesh topology: a closed oriented 2-manifold uses each edge in two faces, in opposite directions (section number not checked) |
 | DT | Divergence theorem: the volume of a closed, outward-oriented triangle mesh is the sum of signed tetrahedra (a, b, c, origin), det[a b c] / 6 |
+| ST | Similar triangles: a straight ray from a point on the axis at height h, through a point at distance R and height z, meets the plane z = 0 at distance R h / (h - z) |
+| TL | LED tea lights: 38 mm wide and 38 mm high with the flame, [Major Brushes data sheet](https://static.rapidonline.com/pdf/22-0366_v1.pdf); 39 mm wide, [IKEA SKATGÅS](https://www.ikea.com/de/en/p/skatgas-led-tealight-white-90620109). Flame 8.5 to 10.7 mm wide and 18 to 23 mm high, measured on photos; no maker gives it |
+| PLA | Prusa Polymers, [Prusament PLA data sheet](https://cdn.shopify.com/s/files/1/1745/6181/files/PRUSA_PLA_TechSheet_ENG.pdf): heat deflection temperature 55 °C at 0.45 MPa (ISO 75) |
+
+## The lamp
+
+The lamp stands on the table around an LED tea light that lies face down on a ledge at the top. The wall
+under it leans out and holds the picture as openings; above its widest point the lamp narrows again
+toward the tea light. LED only: the wall is 1 to 10 cm from the light, and PLA goes soft at 55 °C [PLA].
+
+Sizes in mm, around the z axis, with the table at z = 0. They are app rules, chosen for a light about
+9 mm wide [TL]: a wall far from the light and close to the table keeps the picture sharp.
+
+| Size | Value | In `src/lib/` |
+| --- | --- | --- |
+| Height of the light, h | 85: the middle of what shines, 7 below the face of the tea light | `LIGHT_HEIGHT`, `LIGHT_BELOW_FACE` |
+| Foot, R: from the axis to the middle of the wall | 30 | `FOOT_RADIUS` |
+| Lean of the wall, k: outward per mm of height | 0.85, which is 40 degrees | `LEAN` |
+| Radius of the picture on the table | 120 | `PICTURE_RADIUS` |
+| Wall | 1.2, square to the surface | `WALL_THICKNESS` |
+| Solid wall under and over the picture | 2 and 1 | `FOOT_HEIGHT`, `RIM_HEIGHT` |
+| Pocket | 2 wider than the tea light, and 4 less deep, so that it can be taken out | `POCKET_CLEARANCE`, `TEA_LIGHT_GRIP` |
+| Ledge | 2.5 wide, at z = 92 | `LEDGE_WIDTH` |
+
+At the page's default tea light (38 wide, 16 deep) the lamp is 131 wide and 104 high.
+
+**From the table to the wall.** The middle of the wall is at distance R + k z from the axis, so its light
+lands at r = h (R + k z) / (h - z) [ST]. Solved for z, the table at distance r is lit through the wall at
+
+z = (r - R) / (k + r / h)
+
+A surface that lies o outside the middle of the wall is cut at z = (r - R - o) / (k + r / h). Both sides of
+the wall are cut on the same ray, so the openings follow the light. The solid foot ends at z = 2, where the
+light lands at r = 32.5: the lit ring runs from there to 120, and what the picture has inside it is lost.
+
+**The right way round.** The table is seen from above, as the picture is: x to the right, y up. Light from
+the axis keeps its direction, so an opening at angle a lights the table at angle a, and the picture is cut
+as it is seen, not mirrored.
+
+**Once or four times.** Used once, the picture is 240 wide and its inscribed circle fills the circle of the
+table. Used four times, it is 75.9 wide with its middle 75.9 from the axis, feet outward, a quarter turn
+apart: the largest squares that fit between the diagonals and inside the circle (half a side is
+120 / sqrt(10)).
+
+**How sharp.** Not part of the math here. A simulation with a light 9 mm wide put the smallest detail
+that still shows at 1 to 2 mm halfway out and at 2 to 4 mm at the rim. No print has been measured.
 
 ## Spec by routine
 
@@ -29,12 +74,27 @@ spec: it fails until the math is fixed, and the fix drops the marker.
 
 | Routine | Spec | Code |
 | --- | --- | --- |
-| `samplePixel`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule). A gray's luma is that gray, so a gray equal to the threshold is light. | Matches. The weights are whole numbers over 10,000: as fractions they round, and white comes out just under 255 |
-| `sampleBilinear` | Bilinear weights (1-dx)(1-dy), dx(1-dy), (1-dx)dy, dx dy [NR]. With alpha, interpolate premultiplied color, then divide by the interpolated alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Matches. What is averaged is alpha * (threshold - luma) and alpha - 128, the distances to the two limits: the same decision except where a blend lands exactly on a limit, and samples that agree can't be rounded to the other side |
-| `sampleSupersampled` | Mean of the five taps (app rule). Same alpha rule as above. | Matches |
-| `buildRadialMask` | Cell (row, col) samples angle (col + 0.5) * 2π / columns and radius maxRadius * (rows - 1 - row) / (rows - 1), around the image center ((w - 1) / 2, (h - 1) / 2). | Matches. See O1, O2, O5 |
-| `processImage` checks | Refused when no pixel is dark, and when nothing dark reaches the mask outside the two rows that are always solid (O5). "All dark" is judged on the whole image, because an all-dark disc still makes a lamp (app rule). | Matches |
-| `getMaskResolution` | clamp(round(12 * angularResolution), 240, 720) (app rule). | Matches. See O4 |
+| `readPicture`, `isDark` | Luma of sRGB pixels uses the BT.709 weights [709, sRGB, FE]. A pixel is dark when alpha >= 128 and luma < threshold (app rule). A gray's luma is that gray, so a gray equal to the threshold is light. | Matches. The weights are whole numbers over 10,000: as fractions they round, and white comes out just under 255 |
+| `isCellDark` | The average of the picture over the cell's place on the table. With alpha, average premultiplied color, then divide by the averaged alpha [CC4, PD]; canvas data is non-premultiplied [HTML]. | Points no more than a pixel apart, each the pixel it falls in. What is averaged is alpha * (threshold - luma) and alpha - 128, the distances to the two limits: the same decision except where an average lands exactly on a limit, and pixels that agree can't be rounded to the other side |
+| `pixelAt` | The placement above: right way round, once or four times. | Matches |
+| `processImage` | 175 rings of 0.5 mm from r = 32.5 to 120, each in 960 cells of at most 0.8 mm (app rule: finer than the light can show). Refused when no pixel is dark, and when every pixel is, because then there is no picture (app rule). | Matches |
+
+### `src/lib/openings.ts`
+
+Which dark cells are really cut. The rest of the wall must hold together and print without supports.
+
+| Routine | Spec | Code |
+| --- | --- | --- |
+| `barFloatingParts` | A solid part that would start in mid-air gets a bar of 1.2 mm down to the wall below (app rule). Then every solid cell is joined to the foot. | Matches. The bar goes to the nearest wall it can reach by leaning at most 0.25 mm per mm of height: 42 degrees from upright, together with the wall. A part that joins the wall within 0.4 mm of height, two printed layers, gets none |
+| `cutSpeck` | A loose part smaller than 1.44 mm2, a bar's width squared, is cut away instead of held (app rule): it is noise in the picture, and its bar would hide more than it shows. | Matches. Measured on the middle of the wall; a part that reaches the solid rim at the top is never cut away |
+| `barWideOpenings` | No opening is wider than 12 mm around the wall (app rule). | Matches. 32 places around the lamp; a bar stands at each place where it crosses an opening that is too wide, from solid wall to solid wall |
+| `separateTouchingHoles` | Two holes that touch only at a corner would share an edge between four facets [STL]. | The lower of the two cells is closed (app rule). The solid cells that met there are then joined by a whole cell |
+| `explainNoOpenings` | The page offers a lamp only when at least one cell is cut (app rule). `exportSTL` doesn't check it: a solid wall is a valid mesh. | Matches. The mesh is built from the same `findHoles`, which doesn't depend on the tea light |
+
+### `src/lib/preview.ts`
+
+`drawPreview` shows the openings where they land: rows are rings of equal width on the table. It leaves
+out the blur of a real light.
 
 ### `src/lib/stl-generator.ts`
 
@@ -43,26 +103,29 @@ spec: it fails until the math is fixed, and the fix drops the marker.
 | `generateSTL` | 80-byte header, uint32 LE facet count, then per facet: normal, three vertices (12 float32 LE), uint16 attribute = 0 [LoC, STL]. File size 84 + 50n. | Matches |
 | `calculateNormal` | Unit normal by the right-hand rule from the vertex order [STL]. | Matches |
 | `generateGeometry` facet orientation | Each normal points out of the material, and the vertices run counterclockwise seen from outside [STL]. Equivalently, every edge is used by its two facets in opposite directions [PMP] and the signed volume is positive [DT]. | Matches |
-| `generateGeometry` topology | Each triangle shares two vertices with each neighbor (vertex-to-vertex rule) [STL]; so every edge is used by exactly two facets. | Matches. Two holes that touch only at a corner would share an edge between four facets, so `separateTouchingHoles` closes the lower of the two cells (app rule). The solid cells that met there are then joined by a whole cell |
+| `generateGeometry` topology | Each triangle shares two vertices with each neighbor (vertex-to-vertex rule) [STL]; so every edge is used by exactly two facets. | Matches. The wall is straight along each line between two columns, so a line only has a vertex where an opening on either side begins or ends, and the facets on both sides use all of them |
+| `wallProfile`, `topProfile` | The lamp above. | Matches |
+| `validateTeaLight` | The pocket, not the tea light, must fit: narrower than the lamp's widest point, with an opening for the light inside the ledge (app rule). | Matches. Every size the page offers fits |
 | `toFacet` placement | All vertex coordinates positive and nonzero (all-positive octant) [STL]. | Matches. `generateGeometry` builds around the z axis, on z = 0; the export moves the lamp so that its lowest x, y and z are 0.01 mm |
 | `formatStlNumber`, `generateAsciiSTL` | `solid` ... `facet normal` / `outer loop` / 3 x `vertex` / `endloop` / `endfacet` ... `endsolid` [STL]. Numbers in E form, for example `1.23456E+789` [STL]. | Matches. Nine significant digits, so every number reads back as the float32 in the binary file |
-| `explainNoOpenings` | The page writes a lamp only when at least one cell is cut after the pillars, the two solid rows and the corner rule (app rule). `exportSTL` doesn't check it: a solid wall is a valid mesh. | Matches. The mesh is built from the same `findHoles`. At the default sizes the pillars fill the wall from 108 angles up (O4) |
-| `interpolateRadius` | No source defines the dome profile. | See O3 |
 
 ## Deviations
 
 None open. D1 to D11 are fixed.
 
-## Open decisions (not deviations)
+## Decisions
 
-No primary source fixes these; they need the owner's intent before a spec can be written.
+No primary source fixes these. The owner settled them on 2026-12-23 by picking the table lamp.
 
-| Id | Topic | Today | Question |
-| --- | --- | --- | --- |
-| O1 | Image radius to wall height | Linear: image center at the wall bottom, image edge at the wall top (`docs/README.md` "Mapping") | Should the projected image be undistorted on a target plane? For a point light at height h on the axis, a hole at (R, z) lands on the plane z = 0 at radius R h / (h - z) (similar triangles), which is not linear in z. |
-| O2 | Mirroring | Image y points down; mesh angles run counterclockwise seen from +z, so the image's clockwise is the mesh's counterclockwise | Which way is the lamp used (light above, image on the table; or flipped, image on the ceiling)? That decides whether the projection reads mirrored. |
-| O3 | Dome profile and shell | Outer and inner domes are quarter-cosine blends (`interpolateRadius`), not offset curves; `domeShellThickness` holds only at the top. Default params: at z = 30.6 the solid ring runs from the pocket (19.4) to the outer dome (29.6), about 10 mm. | Is the solid collar around the tea light intended, or should the dome be a shell of `wallThickness`? |
-| O4 | Parameter wiring | `pillarCount` reads the angular-resolution slider (`getGeometryParams` in `src/main.ts`); slider values 12-20 all give a 240 mask | Should pillars have their own input? |
-| O5 | Row sample position | Rows sample at radius maxRadius (rows - 1 - row) / (rows - 1); the wall cell for that row spans [row, row + 1] / rows of the height. Columns sample cell centers. Offset at most 0.25 px. Rows 0 and rows - 1 are always solid (`findHoles`), so the image's outer ring and center never cut, and the bottom-row cap in `generateGeometry` never runs. | The offset is below the sampler's resolution. Should the edge rows be able to cut? |
-| O6 | Sampling footprint | Taps spread ±0.35 px; at the rim, 240 columns sit about 3.1 px apart, so features thinner than the gap between taps can vanish | Should each cell average over its own footprint? |
-| O7 | Validation | `validateGeometryParams` checks tea light radius + wall < dome radius, without the clearance, so the pocket can be wider than the inner wall (dome 60, wall 1.6, tea light 56.6: pocket 28.7 > inner 28.4) | Should validation use the pocket radius? |
+| Id | Topic | Decision |
+| --- | --- | --- |
+| O1 | From the picture to the wall | The picture lands on the table undistorted: "From the table to the wall" |
+| O2 | Mirroring | It reads the right way round on the table: "The right way round" |
+| O3 | Shape | A cone with a wall of 1.2 mm; no solid collar around the tea light |
+| O4 | Bars | Only where an opening is wider than 12 mm or a part would start in mid-air; no setting changes them. Loose specks are cut away |
+| O5 | Edge rows | They cut. 2 mm under the picture and 1 mm over it stay solid |
+| O6 | Sampling | Each cell averages the picture over its own place |
+| O7 | Tea light check | On the pocket: `validateTeaLight` |
+
+Left for a test print: whether the walls over the openings come out clean, how much light bounces around
+inside or shines through the wall, and whether a small part on a single bar survives.

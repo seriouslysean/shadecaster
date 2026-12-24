@@ -1,4 +1,8 @@
 ---
+import { DARK_RADIUS, PICTURE_RADIUS } from '../lib/lamp-shape';
+
+const pictureWidth = 2 * PICTURE_RADIUS;
+const darkWidth = Math.round(2 * DARK_RADIUS);
 ---
 
 <!doctype html>
@@ -139,6 +143,23 @@
         font-size: 0.85rem;
       }
 
+      .controls__hint {
+        font-size: 0.85rem;
+        line-height: 1.45;
+      }
+
+      .preview {
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        max-width: 360px;
+      }
+
+      .preview__canvas {
+        width: 100%;
+        height: auto;
+      }
+
       .actions {
         display: flex;
         flex-direction: column;
@@ -237,96 +258,15 @@
 
         <div class="controls">
           <div class="controls__group">
-            <label for="dome-diameter" class="controls__label">Dome diameter (mm)</label>
-            <input
-              type="number"
-              id="dome-diameter"
-              class="controls__input"
-              value="60"
-              min="50"
-              max="200"
-              step="5"
-            />
-          </div>
-
-          <div class="controls__group">
-            <label for="dome-height" class="controls__label">Dome height (mm)</label>
-            <input
-              type="number"
-              id="dome-height"
-              class="controls__input"
-              value="20"
-              min="20"
-              max="150"
-              step="5"
-            />
-          </div>
-
-          <div class="controls__group">
-            <label for="tea-light-diameter" class="controls__label">Tea light diameter (mm)</label>
-            <input
-              type="number"
-              id="tea-light-diameter"
-              class="controls__input"
-              value="38"
-              min="30"
-              max="45"
-              step="0.5"
-            />
-          </div>
-
-          <div class="controls__group">
-            <label for="tea-light-depth" class="controls__label">Tea light depth (mm)</label>
-            <input
-              type="number"
-              id="tea-light-depth"
-              class="controls__input"
-              value="16"
-              min="10"
-              max="25"
-              step="0.5"
-            />
-          </div>
-
-          <div class="controls__group controls__range">
-            <label for="wall-thickness" class="controls__label">Wall thickness (mm)</label>
-            <input
-              type="number"
-              id="wall-thickness"
-              class="controls__input"
-              value="1.6"
-              min="0.5"
-              max="5"
-              step="0.1"
-            />
-          </div>
-
-          <div class="controls__group">
-            <label for="wall-height" class="controls__label">Wall height (mm)</label>
-            <input
-              type="number"
-              id="wall-height"
-              class="controls__input"
-              value="25"
-              min="10"
-              max="120"
-              step="2"
-            />
-          </div>
-
-          <div class="controls__group controls__range">
-            <label for="angular-resolution" class="controls__label">Angles</label>
-            <input
-              type="range"
-              id="angular-resolution"
-              class="controls__input"
-              value="18"
-              min="12"
-              max="180"
-              step="6"
-              aria-describedby="angular-value"
-            />
-            <span class="controls__value" id="angular-value">18 angles</span>
+            <label for="repeat" class="controls__label">Picture on the table</label>
+            <select id="repeat" class="controls__input" aria-describedby="repeat-hint">
+              <option value="1" selected>Once, {pictureWidth} mm across</option>
+              <option value="4">Four small ones around the lamp</option>
+            </select>
+            <p class="controls__hint" id="repeat-hint">
+              The lamp stands in the middle, so the middle {darkWidth} mm of a picture used once is
+              missing. That suits patterns and wreaths. For a single drawing, use four small ones.
+            </p>
           </div>
 
           <div class="controls__group controls__range">
@@ -345,6 +285,39 @@
           </div>
 
           <div class="controls__group">
+            <label for="tea-light-diameter" class="controls__label">Tea light diameter (mm)</label>
+            <input
+              type="number"
+              id="tea-light-diameter"
+              class="controls__input"
+              value="38"
+              min="30"
+              max="45"
+              step="0.5"
+              aria-describedby="tea-light-hint"
+            />
+            <p class="controls__hint" id="tea-light-hint">
+              <strong>LED tea lights only, never a wax candle:</strong> the lamp is plastic, and PLA
+              goes soft at 55 °C. The tea light goes in at the top, face down.
+            </p>
+          </div>
+
+          <div class="controls__group">
+            <label for="tea-light-depth" class="controls__label">Tea light depth (mm)</label>
+            <input
+              type="number"
+              id="tea-light-depth"
+              class="controls__input"
+              value="16"
+              min="10"
+              max="25"
+              step="0.5"
+              aria-describedby="depth-hint"
+            />
+            <p class="controls__hint" id="depth-hint">The body only, without the flame.</p>
+          </div>
+
+          <div class="controls__group">
             <label for="stl-format" class="controls__label">STL format</label>
             <select id="stl-format" class="controls__input">
               <option value="binary" selected>Binary (smaller)</option>
@@ -352,6 +325,21 @@
             </select>
           </div>
         </div>
+
+        <figure id="preview" class="preview hidden">
+          <canvas
+            id="preview-canvas"
+            class="preview__canvas"
+            width="480"
+            height="480"
+            role="img"
+            aria-label="The light on the table, seen from above"></canvas>
+          <figcaption class="controls__hint">
+            The light on the table, seen from above. The real light is softer. Gray is the foot of the
+            lamp. Inside the dashed line you only see the light from the side, under the lamp's edge.
+            The thin lines are bars that hold the lamp together.
+          </figcaption>
+        </figure>
 
         <div class="actions">
           <button id="download-btn" class="button hidden">Download STL</button>
@@ -361,7 +349,7 @@
       </section>
 
       <footer class="footer">
-        <p>Print with dark or opaque material for best results.</p>
+        <p>Print it standing on its foot, without supports, in a dark or opaque material.</p>
         <a
           href="https://github.com/seriouslysean/shadecaster"
           target="_blank"

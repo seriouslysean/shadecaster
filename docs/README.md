@@ -1,17 +1,28 @@
 # Shadecaster
 
-Browser-based shadow lamp STL generator.
+Browser-based shadow lamp STL generator: a lamp for an LED tea light that throws a picture on the table
+around it.
+
+**LED tea lights only, never a wax candle.** The lamp is plastic and close to the light, and PLA goes soft
+at 55 °C.
 
 ## Use
 
-- Upload a silhouette image (PNG/JPEG/WebP).
-- Adjust parameters.
+- Upload a silhouette image (PNG/JPEG/WebP). Its dark parts become light.
+- Choose how the picture lies on the table, and the size of your tea light. The preview shows the light on
+  the table, seen from above.
 - Download the STL (binary default, ASCII optional). Both hold the same mesh. The lamp starts 0.01 mm
   from the origin on every axis; it isn't centered on it.
+- Print it, stand it on the table and lay the tea light in the top, face down.
 
 ## Mapping
 
-Image center maps to the base. Image edge maps to the top opening where the light mounts (facing downward).
+The picture lands on the table the right way round and not stretched. Used once, it is 240 mm across; the
+lamp stands in the middle of it, and the middle 65 mm is missing. That suits patterns and wreaths. Used
+four times, it is 76 mm wide on each side of the lamp, with its feet outward, and nothing is missing. The
+page uses the middle square of the image, and once around the lamp only the circle in that square.
+
+[MATH-SPEC.md](./MATH-SPEC.md) has the sizes and the math.
 
 ## Development
 
@@ -55,17 +66,20 @@ For detailed testing documentation, see [TESTING.md](./TESTING.md).
 
 ## Parameters
 
-- Dome diameter + height
-- Wall thickness + height
-- Angles + threshold: colors darker than the threshold are cut. Brightness is sRGB luma (BT.709
-  weights): pure green reads 182 of 255, red 54 and blue 18. Until December 2026 they read 150, 76
-  and 29. Greens now read lighter, and reds and blues darker, so a color image can need another
-  threshold for the same cut. The angles also set how many bars hold the lamp. When these would leave
-  no opening at all, the page says what to change instead of offering the file.
-- Tea light diameter + depth
+- Picture on the table: once, or four small ones around the lamp.
+- Threshold: colors darker than the threshold are cut. Brightness is sRGB luma (BT.709 weights): pure
+  green reads 182 of 255, red 54 and blue 18. Until December 2026 they read 150, 76 and 29. Greens now
+  read lighter, and reds and blues darker, so a color image can need another threshold for the same cut.
+  When no opening is left, the page says what to change instead of offering the file.
+- Tea light diameter + depth: of the body, without the flame. The pocket is 2 mm wider, and 4 mm of the
+  body stands out of it.
+
+The rest of the lamp is fixed: 131 mm wide, and 104 mm high with the default tea light. Bars of 1.2 mm go
+where an opening is wider than 12 mm and under parts that would start in mid-air. Loose specks under
+1.5 mm2 are cut away.
 
 ## Printing
 
 - 0.4mm nozzle, 0.2mm layer height
-- 3-4 walls, 15-20% infill
+- Standing on its foot, without supports
 - Dark, opaque filament

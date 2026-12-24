@@ -1,83 +1,83 @@
 // Spec tests for src/lib/image-processor.ts. See docs/MATH-SPEC.md; Dn in a name is the deviation
 // the test guards against.
 import { expect, test } from '@playwright/test';
-import { processImage } from '../../src/lib/image-processor';
-import { NO_IMAGE, withCanvasPixels } from './support';
+import { PICTURE_PIXELS as SIZE, processImage } from '../../src/lib/image-processor';
+import { explainNoOpenings, findHoles } from '../../src/lib/openings';
+import { DARK_RADIUS, NO_IMAGE, PICTURE_RADIUS, withCanvasPixels, type Rgba } from './support';
 
-// Angular resolution 18 gives a 240 x 240 mask (getMaskResolution: max(18 * 12, 240)).
-const SIZE = 240;
 const CENTER = (SIZE - 1) / 2;
-const WHITE: [number, number, number, number] = [255, 255, 255, 255];
-const BLACK: [number, number, number, number] = [0, 0, 0, 255];
-const CLEAR: [number, number, number, number] = [0, 0, 0, 0];
-const GREEN: [number, number, number, number] = [0, 255, 0, 255];
-const RED: [number, number, number, number] = [255, 0, 0, 255];
-const BLUE: [number, number, number, number] = [0, 0, 255, 255];
+const WHITE: Rgba = [255, 255, 255, 255];
+const BLACK: Rgba = [0, 0, 0, 255];
+const CLEAR: Rgba = [0, 0, 0, 0];
+const GREEN: Rgba = [0, 255, 0, 255];
+const RED: Rgba = [255, 0, 0, 255];
+const BLUE: Rgba = [0, 0, 255, 255];
 
-const run = (pixel: (x: number, y: number) => [number, number, number, number], threshold = 128) =>
-  withCanvasPixels(SIZE, pixel, () => processImage(NO_IMAGE, { angularResolution: 18, threshold }));
+const run = (pixel: (x: number, y: number) => Rgba, threshold = 128) =>
+  withCanvasPixels(pixel, () => processImage(NO_IMAGE, { threshold, repeat: 1 }));
 
-// Column whose sample angle (col + 0.5) * 2pi / columns is nearest the given angle.
-const colAt = (angle: number): number => Math.round((angle * SIZE) / (2 * Math.PI) - 0.5);
-// Row whose sample radius maxRadius * (rows - 1 - row) / (rows - 1) is nearest r.
-const rowAt = (r: number): number => Math.round(SIZE - 1 - (r * (SIZE - 1)) / CENTER);
+const problemWith = (pixel: (x: number, y: number) => Rgba, threshold = 128): string | null =>
+  explainNoOpenings(findHoles(run(pixel, threshold)));
 
-const dark = (mask: boolean[][]): number => mask.flat().filter(Boolean).length;
+const cellAt = ({ data, columns, rows }: ReturnType<typeof run>, radius: number, angle: number) => {
+  const row = Math.floor(((radius - DARK_RADIUS) / (PICTURE_RADIUS - DARK_RADIUS)) * rows);
+  return data[row]?.[Math.floor((angle / (2 * Math.PI)) * columns)];
+};
+
+const countDark = (mask: boolean[][]): number => mask.flat().filter(Boolean).length;
 
 // A dark square well inside the left half, so every image below has dark and light content.
-const inBlock = (x: number, y: number): boolean => x >= 30 && x < 50 && y >= 110 && y < 130;
+const inBlock = (x: number, y: number): boolean => x >= 150 && x < 250 && y >= 550 && y < 650;
+
+// Dots of one pixel, three apart: finer than the cells of the outer half of the lit ring.
+const isDot = (x: number, y: number): boolean => x % 3 === 0 && y % 3 === 0;
 
 test.describe('Polar sampling', () => {
-  test('left half of the image maps to the 180-degree columns, right half to 0 degrees', () => {
-    const mask = run((x) => (x < SIZE / 2 ? BLACK : WHITE));
-    const row = rowAt(CENTER / 2);
-    expect(mask.data[row]?.[colAt(Math.PI)]).toBe(true);
-    expect(mask.data[row]?.[colAt(0)]).toBe(false);
-    expect(mask.columns).toBe(SIZE);
-    expect(mask.rows).toBe(SIZE);
-  });
-
   test('pixel is dark when alpha >= 128 and luma < threshold', () => {
     // Left half: black at alpha 127 (transparent enough to read as light). Right: opaque black.
     const mask = run((x) => (x < SIZE / 2 ? [0, 0, 0, 127] : BLACK));
-    const row = rowAt(CENTER / 2);
-    expect(mask.data[row]?.[colAt(Math.PI)]).toBe(false);
-    expect(mask.data[row]?.[colAt(0)]).toBe(true);
+    expect(cellAt(mask, 80, Math.PI)).toBe(false);
+    expect(cellAt(mask, 80, 0)).toBe(true);
   });
 
   // Rounding must not put the luma under the threshold, in the weights or in the sums of the samples.
   for (const gray of [64, 128, 255]) {
     test(`a flat gray of ${gray} is light everywhere at threshold ${gray}`, () => {
-      const mask = run((x) => (x < SIZE / 2 ? [gray, gray, gray, 255] : BLACK), gray);
-      const insideTheGray = mask.data
-        .slice(0, rowAt(10))
-        .map((row) => row.filter((_cell, col) => Math.abs(col - colAt(Math.PI)) <= 30));
+      const { data, columns } = run((x) => (x < SIZE / 2 ? [gray, gray, gray, 255] : BLACK), gray);
+      const insideTheGray = data.map((cells) => cells.slice(columns * 0.3, columns * 0.7));
       expect(insideTheGray.flat()).not.toContain(true);
+    });
+  }
+
+  for (const { name, pixel, share } of [
+    { name: 'black dots on white cut nothing', pixel: (x: number, y: number) => (isDot(x, y) ? BLACK : WHITE), share: 0 },
+    { name: 'white dots on black cut everything', pixel: (x: number, y: number) => (isDot(x, y) ? WHITE : BLACK), share: 1 },
+  ]) {
+    test(`a cell is the average of the picture over it: ${name}`, () => {
+      const { data, columns, rows } = run(pixel);
+      const outerHalf = data.slice(rows / 2);
+      expect(countDark(outerHalf) / (outerHalf.length * columns)).toBe(share);
     });
   }
 });
 
-// Four pixels of gray 100. One row out, the samples already reach the white around them (about 122).
-const speck = (x: number, y: number): [number, number, number, number] =>
-  Math.hypot(x - CENTER, y - CENTER) < 1 ? [100, 100, 100, 255] : WHITE;
-
-// The black corner is outside the disc: without it the image is refused before any blending.
-const whiteBesideClear = (x: number, y: number): [number, number, number, number] => {
+// The black corner is outside the circle: without it the image is refused before any averaging.
+const whiteBesideClear = (x: number, y: number): Rgba => {
   if (x === 0 && y === 0) return BLACK;
   return x < SIZE / 2 ? WHITE : CLEAR;
 };
 
 // Black and white fill the other half, so that the picture passes the input checks at any threshold.
-const isDarkAt = (threshold: number, color: [number, number, number, number]) => {
+const isDarkAt = (threshold: number, color: Rgba) => {
   const mask = run((x, y) => {
     if (x < SIZE / 2) return color;
     return y < SIZE / 2 ? BLACK : WHITE;
   }, threshold);
-  return mask.data[rowAt(CENTER / 2)]?.[colAt(Math.PI)];
+  return cellAt(mask, 80, Math.PI);
 };
 
 test.describe('Colour and alpha', () => {
-  test('transparent edges do not add dark cells (interpolate premultiplied colour)', () => {
+  test('transparent edges do not add dark cells (average premultiplied colour)', () => {
     const threshold = 200;
     const reference = run((x, y) => (inBlock(x, y) ? BLACK : WHITE), threshold);
     // Same picture, but the right half is fully transparent instead of white. Transparent and
@@ -86,21 +86,17 @@ test.describe('Colour and alpha', () => {
       (x, y) => (inBlock(x, y) ? BLACK : x < SIZE / 2 ? WHITE : CLEAR),
       threshold
     );
-    expect(dark(withClear.data)).toBe(dark(reference.data));
-  });
-
-  test('an image dark only at its very center is rejected, because that row is always solid', () => {
-    expect(() => run(speck, 110)).toThrow('too small');
+    expect(countDark(withClear.data)).toBe(countDark(reference.data));
   });
 
   test('black under half opacity on white is rejected: no pixel is dark, though a blend can be', () => {
     expect(() =>
-      run((x, y) => (x >= 180 && x < 210 && y >= 119 && y < 121 ? [0, 0, 0, 127] : WHITE))
+      run((x, y) => (x >= 900 && x < 1050 && y >= 595 && y < 605 ? [0, 0, 0, 127] : WHITE))
     ).toThrow('No visible pixel is darker');
   });
 
   test('white next to transparency has nothing dark at threshold 255', () => {
-    expect(() => run(whiteBesideClear, 255)).toThrow('outside the circle');
+    expect(problemWith(whiteBesideClear, 255)).toContain('nothing to cut');
   });
 
   // Light at the whole number under its luma, dark at the next: no weight can be off by more than 1/255.
@@ -116,6 +112,9 @@ test.describe('Colour and alpha', () => {
   }
 });
 
+const disc = (x: number, y: number): Rgba =>
+  Math.hypot(x - CENTER, y - CENTER) <= SIZE / 2 ? BLACK : WHITE;
+
 test.describe('Input checks', () => {
   for (const [name, value] of [['white', 255], ['gray equal to the threshold', 128]] as const) {
     test(`an image with nothing but ${name} is rejected: no pixel is darker than the threshold`, () => {
@@ -125,17 +124,22 @@ test.describe('Input checks', () => {
     });
   }
 
-  test('dark content outside the sampled disc counts as no dark content', () => {
-    // A dark 10 x 10 corner sits about 162 px from the centre, outside the 119.5 px disc.
-    expect(() => run((x, y) => (x < 10 && y < 10 ? BLACK : WHITE))).toThrow('outside the circle');
-  });
+  for (const { name, isBlack } of [
+    { name: 'under the lamp', isBlack: (x: number, y: number) => Math.hypot(x - CENTER, y - CENTER) < 155 },
+    { name: 'in a corner', isBlack: (x: number, y: number) => x < 100 && y < 100 },
+  ]) {
+    test(`an image that is dark only ${name} is refused: the light doesn't get there`, () => {
+      expect(problemWith((x, y) => (isBlack(x, y) ? BLACK : WHITE))).toContain('out of the middle');
+    });
+  }
 
   test('all-black image is rejected', () => {
     expect(() => run(() => BLACK)).toThrow(/Every pixel is darker than the threshold.*lowering/);
   });
 
-  test('a black disc that fills the sampled disc still makes a lamp: the pillars hold it', () => {
-    const mask = run((x, y) => (Math.hypot(x - CENTER, y - CENTER) <= SIZE / 2 ? BLACK : WHITE));
-    expect(dark(mask.data)).toBe(SIZE * SIZE);
+  test('a black disc that fills the circle still makes a lamp: its bars hold it', () => {
+    const { data, columns, rows } = run(disc);
+    expect(countDark(data)).toBe(columns * rows);
+    expect(problemWith(disc)).toBeNull();
   });
 });
