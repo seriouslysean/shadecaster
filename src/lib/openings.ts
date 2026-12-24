@@ -139,8 +139,10 @@ const cutUnheld = (wall: Wall, row: number): void => {
     // All around the lamp it has no ends, and the opening under it gets bars for its width.
     if (length === wall.columns) continue;
     const isResting = Array.from({ length }, (_col, i) => !isHole(wall, row - 1, first + i));
+    // At least a line wide, or all of a run that is narrower.
+    const minRest = Math.min(length, toCells(LINE, cell));
     const rests = findRuns([false, ...isResting], true)
-      .filter((rest) => rest.length >= toCells(LINE, cell))
+      .filter((rest) => rest.length >= minRest)
       .map((rest) => ({ start: rest.first - 1, end: rest.first - 1 + rest.length }));
     const start = (rests.at(0)?.start ?? Infinity) - reach;
     const end = (rests.at(-1)?.end ?? 0) + reach;
@@ -167,7 +169,7 @@ const findFooting = (wall: Wall, row: number, col: number): { row: number; col: 
 // Row by row in the order they are printed, so what a part rests on is held already. What isn't held
 // is cut: an edge that rises gently then starts a little higher, where it reaches across. A column that
 // would lose too much gets a bar under the lowest cell it lost, and the rows from the bar's foot up are done
-// again. Each bar fills the row under that cell, where less than a line was solid, so this ends.
+// again. Each bar fills the row under that cell, where too little was solid, so this ends.
 const holdUp = (wall: Wall): void => {
   const { columns, rows } = wall;
   const uncut: Wall = { ...wall, holes: wall.holes.map((cells) => [...cells]) };
