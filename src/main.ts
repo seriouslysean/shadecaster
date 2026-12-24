@@ -1,12 +1,8 @@
 import { processImage } from './lib/image-processor';
 import type { ProcessingParams, CutoutMask } from './lib/image-processor';
-import {
-  downloadSTL,
-  explainNoOpenings,
-  exportSTL,
-  type GeometryParams,
-  type StlFormat,
-} from './lib/stl-generator';
+import { explainNoOpenings, findHoles } from './lib/openings';
+import { drawPreview } from './lib/preview';
+import { downloadSTL, exportSTL, type StlFormat, type TeaLight } from './lib/stl-generator';
 import { clamp } from './lib/utils';
 
 const getElement = <T extends HTMLElement>(id: string): T => {
@@ -21,26 +17,15 @@ const imageUpload = getElement<HTMLInputElement>('image-upload');
 const downloadBtn = getElement<HTMLButtonElement>('download-btn');
 const infoText = getElement<HTMLParagraphElement>('info-text');
 
-const domeDiameterInput = getElement<HTMLInputElement>('dome-diameter');
-const domeHeightInput = getElement<HTMLInputElement>('dome-height');
+const preview = getElement<HTMLElement>('preview');
+const previewCanvas = getElement<HTMLCanvasElement>('preview-canvas');
+
+const repeatInput = getElement<HTMLSelectElement>('repeat');
+const thresholdInput = getElement<HTMLInputElement>('threshold');
+const thresholdValue = getElement<HTMLSpanElement>('threshold-value');
 const teaLightDiameterInput = getElement<HTMLInputElement>('tea-light-diameter');
 const teaLightDepthInput = getElement<HTMLInputElement>('tea-light-depth');
-const wallThicknessInput = getElement<HTMLInputElement>('wall-thickness');
-const wallHeightInput = getElement<HTMLInputElement>('wall-height');
-const angularResolutionInput = getElement<HTMLInputElement>('angular-resolution');
-const thresholdInput = getElement<HTMLInputElement>('threshold');
 const stlFormatInput = getElement<HTMLSelectElement>('stl-format');
-const angularValue = getElement<HTMLSpanElement>('angular-value');
-const thresholdValue = getElement<HTMLSpanElement>('threshold-value');
-
-const sizeInputs = [
-  domeDiameterInput,
-  domeHeightInput,
-  teaLightDiameterInput,
-  teaLightDepthInput,
-  wallThicknessInput,
-  wallHeightInput,
-];
 
 const state = {
   image: null as HTMLImageElement | null,
@@ -89,8 +74,11 @@ const setInfo = (message: string): void => {
   infoText.textContent = message;
 };
 
-const setDownloadVisible = (visible: boolean): void => {
-  downloadBtn.classList.toggle('hidden', !visible);
+// The lamp that Download writes. Without one there is no button and no preview.
+const setMask = (mask: CutoutMask | null): void => {
+  state.mask = mask;
+  downloadBtn.classList.toggle('hidden', !mask);
+  preview.classList.toggle('hidden', !mask);
 };
 
 const readNumberInput = (input: HTMLInputElement): number =>
@@ -99,16 +87,14 @@ const readNumberInput = (input: HTMLInputElement): number =>
     : Number(input.defaultValue);
 
 const updateRangeLabels = (): void => {
-  angularValue.textContent = `${angularResolutionInput.value} angles`;
   thresholdValue.textContent = thresholdInput.value;
 };
 
 const resetImageState = (): void => {
   state.image = null;
-  state.mask = null;
   state.cropSize = 0;
   state.file = null;
-  setDownloadVisible(false);
+  setMask(null);
   if (processingTimeout !== null) {
     window.clearTimeout(processingTimeout);
     processingTimeout = null;
@@ -128,94 +114,59 @@ const toStlFilename = (filename: string): string => {
   return `${baseName}.stl`;
 };
 
-const getProcessingParams = (): ProcessingParams => {
-  const angularResolution = readNumberInput(angularResolutionInput);
-  const threshold = readNumberInput(thresholdInput);
-  updateRangeLabels();
-  return { angularResolution, threshold };
-};
+const getProcessingParams = (): ProcessingParams => ({
+  threshold: readNumberInput(thresholdInput),
+  repeat: repeatInput.value === '4' ? 4 : 1,
+});
 
-const getGeometryParams = (): GeometryParams => ({
-  domeDiameter: readNumberInput(domeDiameterInput),
-  domeHeight: readNumberInput(domeHeightInput),
-  ledMountDiameter: readNumberInput(teaLightDiameterInput),
-  ledMountHeight: readNumberInput(teaLightDepthInput),
-  wallThickness: readNumberInput(wallThicknessInput),
-  wallHeight: readNumberInput(wallHeightInput),
-  pillarCount: readNumberInput(angularResolutionInput),
+const getTeaLight = (): TeaLight => ({
+  diameter: readNumberInput(teaLightDiameterInput),
+  depth: readNumberInput(teaLightDepthInput),
 });
 
 const getStlFormat = (): StlFormat => (stlFormatInput.value === 'ascii' ? 'ascii' : 'binary');
 
-// Decides for the button and for the file. False means: no lamp to write.
-const offerDownload = (message: string): boolean => {
-  // After a slider moves, the mask is about to be made again, and is checked then.
-  if (!state.mask || processingTimeout !== null) {
-    return false;
-  }
-  const problem = explainNoOpenings(state.mask, getGeometryParams());
-  setDownloadVisible(problem === null);
-  setInfo(problem ?? message);
-  return problem === null;
-};
-
-const runProcessing = (successMessage: string): void => {
+const runProcessing = (): void => {
   if (!state.image) {
     return;
   }
 
   try {
-    const params = getProcessingParams();
-    state.mask = processImage(state.image, params);
-    offerDownload(successMessage);
+    const mask = processImage(state.image, getProcessingParams());
+    const holes = findHoles(mask);
+    const problem = explainNoOpenings(holes);
+    if (problem === null) {
+      drawPreview(previewCanvas, holes);
+      setMask(mask);
+    }
+    setInfo(problem ?? 'Ready to download.');
   } catch (error) {
     console.error('Error processing image:', error);
-    state.mask = null;
-    setDownloadVisible(false);
-    const message =
-      error instanceof Error ? error.message : 'Error processing image. Please try again.';
-    setInfo(message);
+    setInfo(error instanceof Error ? error.message : 'Error processing image. Please try again.');
   }
 };
 
-const processImageImmediately = (startMessage: string, successMessage: string): void => {
+// The lamp from before the change goes at once, so Download can't write it.
+const scheduleProcessing = (): void => {
+  updateRangeLabels();
   if (!state.image) {
     return;
   }
-  setDownloadVisible(false);
-  setInfo(startMessage);
-  runProcessing(successMessage);
-};
-
-const scheduleProcessing = (startMessage: string, successMessage: string): void => {
-  if (!state.image) {
-    return;
-  }
-  setDownloadVisible(false);
-  setInfo(startMessage);
+  setMask(null);
+  setInfo('Processing image...');
   if (processingTimeout !== null) {
     window.clearTimeout(processingTimeout);
   }
   processingTimeout = window.setTimeout(() => {
     processingTimeout = null;
-    runProcessing(successMessage);
+    runProcessing();
   }, 150);
 };
 
-const handleRangeInput = (): void => {
-  updateRangeLabels();
-  scheduleProcessing('Processing image...', 'Ready to download.');
-};
-
-angularResolutionInput.addEventListener('input', handleRangeInput);
-thresholdInput.addEventListener('input', handleRangeInput);
-updateRangeLabels();
-
-// Every edit sends `input`, also one that ends on the old number. This only reads: the number may be
-// half typed.
-for (const input of sizeInputs) {
-  input.addEventListener('input', () => offerDownload('Ready to download.'));
+for (const input of [repeatInput, thresholdInput]) {
+  input.addEventListener('input', scheduleProcessing);
 }
+updateRangeLabels();
 
 imageUpload.addEventListener('change', async (event) => {
   const file = (event.currentTarget as HTMLInputElement).files?.[0];
@@ -237,7 +188,7 @@ imageUpload.addEventListener('change', async (event) => {
     }
     state.cropSize = squareCanvas.width;
     state.image = squareImage;
-    processImageImmediately('Processing image...', 'Ready to download.');
+    runProcessing();
   } catch (error) {
     if (state.file !== file) {
       return;
@@ -248,17 +199,18 @@ imageUpload.addEventListener('change', async (event) => {
 });
 
 downloadBtn.addEventListener('click', () => {
-  // The file gets the sizes the fields show.
-  for (const input of sizeInputs) {
-    input.value = String(readNumberInput(input));
-  }
-  if (!offerDownload('Ready to download.') || !state.mask) {
+  if (!state.mask) {
     return;
   }
+  // The file gets the sizes the fields show.
+  for (const input of [teaLightDiameterInput, teaLightDepthInput]) {
+    input.value = String(readNumberInput(input));
+  }
   try {
-    const blob = exportSTL(state.mask, getGeometryParams(), getStlFormat());
+    const blob = exportSTL(state.mask, getTeaLight(), getStlFormat());
     const stlFilename = state.file ? toStlFilename(state.file.name) : 'shadow-lamp.stl';
     downloadSTL(blob, stlFilename);
+    setInfo('Ready to download.');
   } catch (error) {
     console.error('Error building the STL:', error);
     setInfo(error instanceof Error ? error.message : 'Could not build the STL. Please try again.');
