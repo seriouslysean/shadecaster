@@ -3,8 +3,7 @@
 Instructions for agents working on the Shadecaster codebase.
 
 - Install: `npm ci` (Node version in `.nvmrc`).
-- Gate before a PR: `scripts/check` (lint, typecheck, build, e2e, as CI does; see the E2E section).
-- Pre-push hook: `scripts/check` (lint, typecheck, build, e2e: what CI runs) runs on every push through `.githooks/pre-push`. Enable it once per clone with `git config core.hooksPath .githooks`. Never skip it.
+- Gate before every push: `scripts/check` (the packages when they are missing or old, then lint, typecheck, build and e2e as CI does; see the E2E section).
 - Where things live: see Directory Structure below; guides are in `docs/`.
 
 ## Pre-Development Setup
