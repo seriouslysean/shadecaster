@@ -2,6 +2,16 @@
 # Runs what CI runs; prints one line per step with its seconds and exits nonzero if any step failed.
 # After a failure no slow step starts. In CI each step is a job of its own, so all of them report.
 status=0
+# The packages package-lock.json names, as CI installs them: a new worktree has none, and after a merge the old ones can be here.
+if ! [ node_modules/.package-lock.json -nt package-lock.json ]; then
+  if out=$(npm ci 2>&1); then
+    echo "ok   packages"
+  else
+    echo "FAIL packages"
+    echo "$out"
+    exit 1
+  fi
+fi
 for step in lint typecheck build test:e2e; do
   case $step in
     build | test:e2e) if [ "$status" -ne 0 ]; then echo "NOT RUN $step"; continue; fi ;;
