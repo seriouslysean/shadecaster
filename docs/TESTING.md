@@ -11,7 +11,7 @@ Follow the shared testing rules: https://github.com/splitleafhq/.github/blob/mai
 - `tests/e2e/`: browser tests of the page.
 - `tests/spec/`: math spec tests. They call `src/lib` directly in the Playwright runner (no
   browser) and assert [MATH-SPEC.md](./MATH-SPEC.md). A test marked `test.fail()` is a known
-  deviation: it must fail until the math is fixed, and the fix removes the marker.
+  deviation; that page says how one is recorded.
 
 Run them with `npx playwright test tests/spec`, or everything with `npm run test:e2e` (after
 `npm run build`).
